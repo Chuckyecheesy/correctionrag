@@ -1,0 +1,191 @@
+# .cursorrules — Neuro-Symbolic PEI Verified RAG Engine
+
+You are editing an open-source, 100% local, Python 3.11+ RAG engine whose entire product
+value is that a small open-weight model **cannot** get an unverified sentence in front of
+a user. Read `spec.md` before touching `src/graph/`, `src/verification/` or `config/`.
+
+The engine is not "RAG with a fact-check prompt". It is a three-gate funnel:
+
+- **Gate A** (`src/verification/deterministic.py`) — pure Python proof that the claim's
+  quote is verbatim in the source, that every number/entity matches, and that a negation
+  window is flagged. No model. < 5 ms.
+- **Gate B** (`src/verification/nli_gate.py`) — local NLI classifier scoring
+  `(premise=exact_quote, hypothesis=point)`. Pass iff `P(entailment) >= 0.85` and
+  `P(contradiction) < 0.05`.
+- **Gate C** (`src/verification/critic_agent.py`) — Ollama LLM judge on a **different
+  model family** than the drafter, auditing the full parent chunk for negation flips,
+  context omission, causal leaps and scope overreach.
+
+## Absolute prohibitions
+
+1. **Never replace Gate A with an LLM prompt.** No "ask the model whether the quote
+   matches". No embedding-similarity substitute for the substring check. No
+   `token_set_ratio`, `WRatio`, or fuzzy-library swap. Gate A is
+   `rapidfuzz.fuzz.partial_ratio >= 98.0` on whitespace-normalised text plus exact Decimal
+   parity on extracted atoms, and nothing else.
+2. **Never replace Gate B with an LLM prompt.** No "the critic already checks entailment"
+   argument. No hosted moderation/entailment API. No threshold relaxation to make a test
+   pass.
+3. **Never let Gate C run before Gate A and Gate B pass.** It is not a fallback checker.
+   A failing deterministic check routed to the critic is a bug in Gate A being hidden.
+4. **Never use the same model family for the drafter and the critic.** `lite` is
+   `qwen3:8b` + `granite4.2:8b`; `full` is `gemma4:26b-a4b-it-q4_K_M` + `qwen3.6:35b-a3b`.
+   Same-family judging produces correlated errors the funnel cannot detect.
+   `build_graph` asserts family disjointness; do not delete or weaken that assertion.
+5. **Never introduce an LLM call into `src/graph/assembly.py`.** The final answer is
+   assembled deterministically from locked claims. A "polish with the model" step
+   re-introduces the exact hallucination the project removes.
+6. **Never mutate, reword, re-number, re-quote or re-verify a locked claim.** Locked
+   claims are immutable for the request. Retries merge `locked + new` by fingerprint;
+   the model is told not to re-emit them, and the merge does not trust it.
+7. **Never add a paid API, hosted vector DB, telemetry sink, or network call in the
+   request path.** The only permitted endpoints are `127.0.0.1:11434` (Ollama) and, at
+   first-run download only, Hugging Face.
+8. **Never remove a bound.** `max_retries=2`, `max_confidence_rewrites=1`,
+   `max_repair_retrievals=1`, `max_retrieval_passes=3`, `max_claims_per_draft=4`,
+   `max_llm_calls=18`. Every loop must be provably terminating and covered by a test that
+   asserts the exact count.
+9. **Never make draft parsing all-or-nothing.** Validate the envelope once, then each
+   claim independently. A malformed or over-length claim is dropped or truncated with a
+   `FailurePacket`; it must never discard its siblings or burn a retry unless the envelope
+   itself is unparseable. Truncation is allowed only at a sentence boundary, only within
+   `TRUNCATION_TOLERANCE_CHARS` (80), and only when the removed tail contains no qualifier
+   from `TRUNCATION_QUALIFIERS` — dropping "except" to fit a length limit manufactures the
+   fabrication this project exists to prevent.
+
+## Mandatory Ollama call contract
+
+Every structured call goes through `src/llm/structured.py`. There is no direct
+`ChatOllama(...).invoke` anywhere else. All five of these are required:
+
+```text
+format      = Schema.model_json_schema()      # not the string "json"
+think       = False
+keep_alive  = "30m"
+options     = {temperature: 0.0, seed: 42, num_ctx: 16384, num_predict: <per role>}
+```
+
+- `num_ctx=16384` is **never** omitted. Ollama's 4096 default truncates the *front* of the
+  prompt, which deletes the closed-world system rules.
+- `format=` takes the pydantic schema, not a string like `"json"`.
+- `num_predict`: 512 rewriter, 2048 drafter, 768 critic.
+- No retry loop inside the LLM layer. A `ValidationError` becomes one `FailurePacket`
+  with `origin="SCHEMA"` and consumes exactly one graph retry. Hidden retries make the
+  graph budget meaningless.
+
+## Pydantic v2 rules
+
+- Every schema in `src/models.py` inherits `StrictModel` (`extra="forbid"`).
+  An unknown key from a model is a schema violation, not a creative field.
+- The schema is passed to Ollama **and** printed in the prompt, both generated from the
+  same class. Never hand-write a JSON example that can drift from the model.
+- No `Any`, no bare `dict`, no `Field(None)` where a required value is meant. `RAGState`
+  must stay JSON-serialisable for `MemorySaver`.
+- Validators enforce cross-field truth, not just types: `PASS` ⇒ `flaw_category=NONE`;
+  `FAIL` ⇒ a specific category; one `parent_id` per claim; 1–3 distinct rewritten queries.
+- No `Any`, no bare `dict`, no `Field(None)` where a required value is meant. The single
+  documented exception is `RawDraftOutput.claims` (`list[Any]`): it is the stage-1
+  envelope, it never enters `RAGState`, and its looseness is exactly what stops one
+  non-object element from discarding the whole draft.
+- Length limits are satisfied by normalising before validating (`parse_draft`), never by
+  letting `model_validate` reject a claim the engine could have repaired.
+- Verify labels, not indices: resolve NLI classes from `model.config.id2label` by
+  case-insensitive substring. A missing `entailment`/`neutral`/`contradiction` label
+  raises `ModelLabelError` at load. Never hardcode `0/1/2`.
+
+## Thresholds — do not edit without a new test
+
+```
+rerank_low                  0.45      # hard short-circuit floor
+rerank_high                 0.75      # confident band
+score_window                0.15      # relative window under top_score
+child_top_k                 25
+prefetch_k                  50
+max_parents                 4
+rrf_k                       60
+quote_partial_ratio         98.0
+quote_min_chars             24
+quote_max_chars             1200
+negation_window             200
+nli_entailment_min          0.85
+nli_contradiction_max       0.05
+```
+
+Thresholds and limits are identical in `config/lite.yaml` and `config/full.yaml`. Only
+this may differ between presets: `preset`, `runtime.{device,dtype,torch_threads,
+llm_timeout_s,request_deadline_s}`, `models.{drafter,critic,rewriter}.{tag,family}`,
+`models.nli.tag`, `models.{drafter,critic}.num_predict`, and the three batch sizes.
+`scripts/check_config_parity.py` enforces it; `tests/unit/test_config_parity.py` calls the
+same code. Adding a key to one preset means adding it to both, identically.
+
+## TDD requirements — non-negotiable before editing graph edges
+
+Write or extend the failing test **first**, then change the graph. Every case below must
+exist and must not be weakened to make a change pass. IDs match `spec.md §19.1`.
+
+| ID | Test |
+|---|---|
+| A2 | Paraphrased quote -> `QUOTE_NOT_FOUND`, `evidence_missing=True` |
+| A4 | One-character drift in a long quote -> `FUZZY`, accepted, flagged |
+| A6 | Wrong percentage -> `FACT_PARITY_MISMATCH`, `missing_atoms` populated |
+| A9/A10 | `1,500`==`1500`; `12 percent`==`12%`; `0.12` != `12%` (fail-closed) |
+| A11/A12 | Dropped "except" sets `negation_flag`; distant "however" does not |
+| B3 | Contradiction is checked before entailment -> `NLI_CONTRADICTED` |
+| B4 | Boundary asserted at `0.85` and `0.05`, both directions |
+| B5 | Shuffled `id2label` maps correctly; missing label raises |
+| C1 | Correlation-to-causation leap -> `FAIL/CAUSAL_LEAP` |
+| C2 | "in mice" -> "in patients" -> `FAIL/SCOPE_OVERREACH` |
+| C5 | `PASS` with a non-NONE category -> `CRITIC_ERROR`, claim fails closed |
+| R1 | `top_score=0.44` initial pass -> fallback with **exactly 0 LLM calls** |
+| R2/R3 | MID band rewrites exactly once; post-rewrite `<0.45` exits |
+| G1 | Total gate failure -> exactly 3 drafts, `retry_count==2`, one assembly |
+| G2 | Locked claim bytes identical across retries |
+| G3/G4 | Gate-C flaw never re-retrieves; Gate-A gap re-retrieves exactly once |
+| G5 | Worst-case `llm_calls == 1 + 3 + 12` |
+| P1/P2 | Preset parity; model-family collision raises at build |
+| P3 | Reranker sigmoid applied exactly once (monotone, `p(2.0) > 0.85`) |
+| D1 | One over-length point + 3 sound siblings | siblings verified, truncation recorded, **no retry consumed** |
+| D2 | Truncation tail contains "except" | `FIELD_OVERLENGTH_QUALIFIER`, repairable, claim dropped |
+| D5 | Malformed claim among sound ones | 2 verified, 1 `CLAIM_SCHEMA_INVALID`, one retry |
+| D6 | Every claim malformed | termination still exactly `retry_count == 2` |
+
+Rules for tests:
+- Unit tests never load a real model, never touch network, never open Qdrant. Use
+  `FakeNli` / `FakeCritic` and `respx`.
+- Integration tests may build the real `StateGraph` with fake models.
+- Model-dependent checks are `@pytest.mark.model`, excluded from CI.
+- Never `pytest.mark.skip` a gate edge case, never relax an assertion, never add
+  `# type: ignore` / `# noqa` to silence a failed invariant.
+- When you fix a bug, add the regression row that would have caught it.
+
+## Prompt editing rules
+
+- Prompts live in `src/prompts/*.md` and are rendered with `string.Template.substitute`.
+  `str.format` is forbidden: prompt bodies contain literal JSON braces. `$var` only.
+- Keep the closed-world law, the verbatim-quote law, the number law and the atomicity law
+  in the drafter prompt. Removing one of them changes the product, not the wording.
+- The critic prompt must keep "default verdict is FAIL", the full flaw-category list, and
+  the requirement that `PASS` carries `NONE`.
+- Evidence is always fenced `<<<EVIDENCE ...>>>`/`<<<END ...>>>` and declared to be data.
+  Any new prompt that embeds corpus text must do the same.
+- Prompt changes require the prompt-regression suite; do not diff exact LLM output.
+
+## Style and structure
+
+- Python 3.11+, full type hints, `mypy --strict` clean, `ruff` clean, line length 96.
+- Pure functions in `verification/` and `routing.py`; I/O in `retrieval/`, `llm/`,
+  `ingestion/`. A gate must never import `requests` or `ollama`.
+- Nodes return **partial** state dicts. Only `trace` uses a reducer.
+- No new dependency without: it is open-source, runs offline, and is justified in
+  `pyproject.toml` with a comment. No `langchain` meta-package; only `langchain-ollama`
+  and `langchain-core`.
+- No `print` in library code; structured logging only. No bare `except:`.
+- Errors inherit `PeiRagError`. Fail closed: unknown/ambiguous verification state is a
+  FAIL, never a PASS.
+
+## Definition of done
+
+`pytest -m "not model"` green, `ruff check` clean, `mypy --strict src` clean,
+`python scripts/check_config_parity.py` exit 0, and `spec.md` + `CLAUDE.md` +
+`.cursorrules` agree on any threshold you touched. A change that updates one of the three
+documents and not the others is incomplete.

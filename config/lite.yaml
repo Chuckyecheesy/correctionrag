@@ -1,0 +1,106 @@
+# config/lite.yaml — 16 GB RAM / CPU preset (spec.md §6.2).
+#
+# Parity contract (design law L12): only the paths listed in
+# PRESET_DIFF_ALLOWLIST (src/config.py, spec.md §6.4) may differ from full.yaml.
+# Every threshold, limit, chunk size and collection name here MUST appear identically
+# in full.yaml. Enforced by `python scripts/check_config_parity.py`.
+#
+# `temperature` is not a YAML key: it is pinned to 0.0 by the loader for every
+# structured role (spec.md §3.2). It is deliberately not tunable.
+
+preset: lite
+
+runtime:
+  device: cpu
+  dtype: float32
+  torch_threads: 8
+  llm_timeout_s: 240
+  request_deadline_s: 900
+
+models:
+  keep_alive: "30m"
+  seed: 42
+
+  # PEI drafter — family `qwen`.
+  drafter:
+    provider: ollama
+    tag: "qwen3:8b"
+    family: qwen
+    num_ctx: 16384        # NEVER inherit Ollama's 4096 default (spec.md §3.2)
+    num_predict: 2048
+
+  # Interpretation critic — family `granite`. MUST differ from the drafter's family.
+  critic:
+    provider: ollama
+    tag: "granite4.2:8b"
+    family: granite
+    num_ctx: 16384
+    num_predict: 768
+
+  # Query rewriter — cheapest role; sharing the drafter's weights keeps one model warm.
+  rewriter:
+    provider: ollama
+    tag: "qwen3:8b"
+    family: qwen
+    num_ctx: 16384
+    num_predict: 512
+
+  embedder:
+    provider: ollama
+    tag: "bge-m3"
+    dense_dim: 1024
+    batch_size: 32
+
+  sparse:
+    provider: fastembed
+    tag: "Qdrant/bm25"
+
+  reranker:
+    provider: sentence-transformers
+    tag: "BAAI/bge-reranker-v2-m3"
+    activation: sigmoid   # applied exactly once, in reranker._to_probability
+    max_length: 512
+    batch_size: 25
+
+  nli:
+    provider: transformers
+    tag: "tasksource/ModernBERT-base-nli"
+    max_length: 512
+    batch_size: 16
+
+retrieval:
+  prefetch_k: 50
+  child_top_k: 25
+  rrf_k: 60
+  score_window: 0.15
+  max_parents: 4
+
+gates:
+  rerank_low: 0.45            # hard short-circuit floor; 0 LLM calls below this
+  rerank_high: 0.75           # confident band
+  quote_min_chars: 24
+  quote_max_chars: 1200
+  quote_partial_ratio: 98.0
+  negation_window: 200
+  nli_entailment_min: 0.85
+  nli_contradiction_max: 0.05
+
+limits:
+  max_retries: 2
+  max_confidence_rewrites: 1
+  max_repair_retrievals: 1
+  max_retrieval_passes: 3
+  max_claims_per_draft: 4
+  max_claims_per_parent: 1
+  max_llm_calls: 18
+
+chunking:
+  parent_tokens: 1000
+  child_tokens: 200
+  child_overlap: 40
+  tokenizer: "BAAI/bge-m3"
+
+paths:
+  qdrant_path: data/qdrant
+  collection_children: pei_children
+  collection_parents: pei_parents

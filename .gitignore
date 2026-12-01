@@ -1,0 +1,24 @@
+# Local environment
+.venv/
+__pycache__/
+*.py[cod]
+
+# Corpus and index (never commit source documents or vectors)
+data/raw/
+data/qdrant/
+data/models.lock
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build output
+build/
+dist/
+*.egg-info/
+
+# Benchmark output may contain corpus text
+benchmarks/out/

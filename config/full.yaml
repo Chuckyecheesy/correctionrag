@@ -1,0 +1,110 @@
+# config/full.yaml — 24 GB+ VRAM preset (spec.md §6.3).
+#
+# Parity contract (design law L12): only the paths listed in
+# PRESET_DIFF_ALLOWLIST (src/config.py, spec.md §6.4) may differ from lite.yaml.
+# This file differs ONLY in:
+#   preset, runtime.{device,dtype,torch_threads,llm_timeout_s,request_deadline_s},
+#   models.{drafter,critic,rewriter}.{tag,family}, models.nli.tag,
+#   models.{embedder,reranker,nli}.batch_size, models.{drafter,critic}.num_predict
+# The two `num_predict` values happen to match lite; they are listed as diffable because
+# a larger GPU may legitimately raise them. Everything below `retrieval:` is identical
+# to lite.yaml, byte for byte, and must stay that way.
+
+preset: full
+
+runtime:
+  device: cuda
+  dtype: bfloat16
+  torch_threads: 4
+  llm_timeout_s: 90
+  request_deadline_s: 240
+
+models:
+  keep_alive: "30m"
+  seed: 42
+
+  # PEI drafter — family `gemma`.
+  drafter:
+    provider: ollama
+    tag: "gemma4:26b-a4b-it-q4_K_M"
+    family: gemma
+    num_ctx: 16384        # NEVER inherit Ollama's 4096 default (spec.md §3.2)
+    num_predict: 2048
+
+  # Interpretation critic — family `qwen`. MUST differ from the drafter's family:
+  # same-family judging produces correlated errors the funnel cannot detect (law L4).
+  critic:
+    provider: ollama
+    tag: "qwen3.6:35b-a3b"
+    family: qwen
+    num_ctx: 16384
+    num_predict: 768
+
+  # Query rewriter stays on the small qwen: rewriter quality is not the bottleneck and
+  # VRAM belongs to the critic.
+  rewriter:
+    provider: ollama
+    tag: "qwen3:8b"
+    family: qwen
+    num_ctx: 16384
+    num_predict: 512
+
+  embedder:
+    provider: ollama
+    tag: "bge-m3"
+    dense_dim: 1024
+    batch_size: 16
+
+  sparse:
+    provider: fastembed
+    tag: "Qdrant/bm25"
+
+  reranker:
+    provider: sentence-transformers
+    tag: "BAAI/bge-reranker-v2-m3"
+    activation: sigmoid   # applied exactly once, in reranker._to_probability
+    max_length: 512
+    batch_size: 64
+
+  nli:
+    provider: transformers
+    tag: "MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli"
+    max_length: 512
+    batch_size: 32
+
+retrieval:
+  prefetch_k: 50
+  child_top_k: 25
+  rrf_k: 60
+  score_window: 0.15
+  max_parents: 4
+
+gates:
+  rerank_low: 0.45            # hard short-circuit floor; 0 LLM calls below this
+  rerank_high: 0.75           # confident band
+  quote_min_chars: 24
+  quote_max_chars: 1200
+  quote_partial_ratio: 98.0
+  negation_window: 200
+  nli_entailment_min: 0.85
+  nli_contradiction_max: 0.05
+
+limits:
+  max_retries: 2
+  max_confidence_rewrites: 1
+  max_repair_retrievals: 1
+  max_retrieval_passes: 3
+  max_claims_per_draft: 4
+  max_claims_per_parent: 1
+  max_llm_calls: 18
+
+chunking:
+  parent_tokens: 1000
+  child_tokens: 200
+  child_overlap: 40
+  tokenizer: "BAAI/bge-m3"
+
+paths:
+  qdrant_path: data/qdrant
+  collection_children: pei_children
+  collection_parents: pei_parents

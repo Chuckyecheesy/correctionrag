@@ -1,0 +1,107 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pei-rag"
+version = "0.1.0"
+description = "Neuro-symbolic Point-Evidence-Interpretation verified RAG engine for open-weight local models"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+keywords = ["rag", "hallucination", "nli", "verification", "ollama", "qdrant", "langgraph"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+# Runtime stack (spec.md §3). Contracts and configuration deliberately depend on none of
+# this beyond pydantic + PyYAML, so the contract/parity suite runs without torch:
+#   pip install pydantic PyYAML pytest
+dependencies = [
+    "pydantic>=2.7,<3",
+    "PyYAML>=6.0,<7",
+    "langgraph>=0.2.60,<0.5",
+    "langchain-core>=0.3,<0.4",
+    "langchain-ollama>=0.2,<0.4",
+    "qdrant-client>=1.12,<2",
+    "fastembed>=0.4,<0.5",
+    "sentence-transformers>=3.0,<4",
+    "transformers>=4.46,<5",
+    "torch>=2.3",
+    "rapidfuzz>=3.9,<4",
+    "numpy>=1.26,<3",
+    "pypdf>=4.3,<6",
+    "python-docx>=1.1,<2",
+    "beautifulsoup4>=4.12,<5",
+    "typer>=0.12,<1",
+    "rich>=13.7,<14",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<10",
+    "pytest-cov>=5.0,<7",
+    "pytest-benchmark>=4.0,<6",
+    "pytest-asyncio>=0.23,<1",
+    "respx>=0.21,<1",
+    "ruff>=0.6,<1",
+    "mypy>=1.11,<2",
+]
+
+# cli.py arrives with the graph layer (spec.md §4). The entry point is declared here so the
+# documented command name is fixed before the module exists.
+[project.scripts]
+pei-rag = "cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+# Top-level modules. Extend as state.py / cli.py land; subpackages (graph, retrieval,
+# verification, ingestion, llm, prompts) are picked up by packages.find below.
+py-modules = ["constants", "config", "models", "errors"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---------------------------------------------------------------------------- tooling
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-m 'not model' --strict-markers -q"
+markers = [
+    "model: requires downloaded Ollama tags and Hugging Face weights; run by a human on both presets before a release",
+]
+
+[tool.ruff]
+line-length = 96
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["config", "constants", "models", "errors", "graph", "retrieval", "verification", "ingestion", "llm", "prompts"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["yaml.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+exclude_lines = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
