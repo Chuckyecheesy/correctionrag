@@ -1170,6 +1170,8 @@ different tokenizer would produce indices that do not intersect the index).
 All 25 fused candidates are scored by the cross-encoder with `(query, child_text)` pairs:
 
 ```python
+from retrieval import rerank
+
 # predict() applies its own activation, and for num_labels == 1 that is nn.Sigmoid, so the
 # CrossEncoder is built with activation_fn=torch.nn.Identity and this is the only sigmoid.
 logits = reranker.predict(pairs, batch_size=cfg.models.reranker.batch_size)  # raw, 1-D
@@ -1178,7 +1180,7 @@ probs  = rerank.sigmoid_once(logits)                                          # 
 
 `sigmoid` is applied in exactly one place (`retrieval.rerank.sigmoid_once`, wrapped by
 `reranker._to_probability`) and nowhere else — the model is constructed with
-`activation_fn=torch.nn.Identity()` (`retrieval.rerank.RERANKER_ACTIVATION`) because
+`activation_fn=torch.nn.Identity()` by `retrieval.rerank.build_reranker` because
 `bge-reranker-v2-m3` has `num_labels == 1`, so `CrossEncoder.predict` would otherwise apply
 its own sigmoid first. `config.reranker.activation = "sigmoid"` names that single post-hoc
 mapping; it is not the constructor argument.
@@ -1983,7 +1985,7 @@ a number that means nothing.
 
 ### 18.1 RAGTruth — verifier mode (primary)
 
-RAGTruth (Niu et al., ACL 2024) contains ~17,838 responses over ~2,973 source instances
+RAGTruth (Niu et al., ACL 2024) contains 17,790 responses over 2,965 source instances
 from six LLMs (GPT-3.5, GPT-4, Llama-2-7B/13B/70B, Mistral-7B), spanning question
 answering, summarization and data-to-text. Annotations are word-level hallucination spans
 (~14k spans) with four types, plus an `implicit_true` flag for spans that are correct

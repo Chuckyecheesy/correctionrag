@@ -8,7 +8,8 @@ model is loaded, no download happens and nothing touches the network.
 
 from __future__ import annotations
 
-import importlib.util
+import sys
+import types
 import uuid
 
 import pytest
@@ -16,8 +17,9 @@ from qdrant_client import QdrantClient, models
 
 from config import load_preset
 from ingestion.ids import point_id
+from retrieval import rerank
 from retrieval.fusion import SPARSE_MODIFIER, qdrant_rrf_k
-from retrieval.rerank import RERANKER_ACTIVATION, sigmoid_once
+from retrieval.rerank import sigmoid_once
 
 COLLECTION = "wiring"
 DENSE_CONFIG = {"dense": models.VectorParams(size=2, distance=models.Distance.COSINE)}
@@ -160,12 +162,40 @@ def test_sigmoid_once_is_a_single_activation() -> None:
     assert sigmoid_once([-2.0])[0] == pytest.approx(0.119203, abs=1e-6)
 
 
-def test_reranker_is_constructed_with_identity_activation() -> None:
-    assert RERANKER_ACTIVATION == "Identity"
-    if importlib.util.find_spec("torch") is not None:
-        import torch
+def test_build_reranker_requests_identity_activation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``predict()`` would apply its own sigmoid when ``num_labels == 1``; construction must
+    opt out of it. torch and sentence-transformers are faked so this runs in the contract
+    suite, and still fails if the kwarg is dropped or swapped for ``Sigmoid``."""
 
-        assert hasattr(torch.nn, RERANKER_ACTIVATION)
+    class FakeIdentity:
+        pass
+
+    class FakeSigmoid:
+        pass
+
+    captured: dict[str, object] = {}
+
+    class FakeCrossEncoder:
+        def __init__(self, tag: str, **kwargs: object) -> None:
+            captured["tag"] = tag
+            captured.update(kwargs)
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.nn = types.SimpleNamespace(Identity=FakeIdentity, Sigmoid=FakeSigmoid)
+    fake_transformers = types.ModuleType("sentence_transformers")
+    fake_transformers.CrossEncoder = FakeCrossEncoder  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_transformers)
+
+    model = rerank.build_reranker("BAAI/bge-reranker-v2-m3", max_length=512)
+
+    assert isinstance(model, FakeCrossEncoder)
+    assert captured["tag"] == "BAAI/bge-reranker-v2-m3"
+    assert captured["max_length"] == 512
+    assert isinstance(captured["activation_fn"], FakeIdentity)
+    assert not isinstance(captured["activation_fn"], FakeSigmoid)
 
 
 def test_double_activation_would_make_the_bands_a_no_op() -> None:

@@ -6,18 +6,30 @@ exactly that shape, so a second sigmoid on the returned values squashes every sc
 ``[0.500, 0.731]``: above ``rerank_low`` and below ``rerank_high``, which turns the routing
 bands into a silent no-op and makes every query look like ``MID``.
 
-The reranker is therefore constructed with ``RERANKER_ACTIVATION`` and
-``sigmoid_once`` is the only place a probability is produced. ``config.reranker.activation
-= "sigmoid"`` names that single post-hoc mapping; it is not the constructor argument.
+Construction is therefore funnelled through ``build_reranker``, which passes
+``torch.nn.Identity`` so ``predict()`` returns raw logits, and ``sigmoid_once`` is the only
+place a probability is produced. ``config.reranker.activation = "sigmoid"`` names that single
+post-hoc mapping; it is not the constructor argument.
 """
 
 from __future__ import annotations
 
+import importlib
 import math
 from collections.abc import Sequence
+from typing import Any
 
-RERANKER_ACTIVATION = "Identity"
-"""``torch.nn.Identity`` resolved at construction — see the module docstring."""
+
+def build_reranker(tag: str, max_length: int) -> Any:
+    """Construct the cross-encoder with identity activation.
+
+    The imports are lazy so this module stays importable in the contract suite, where
+    neither torch nor sentence-transformers is installed. The return type is the library's
+    ``CrossEncoder``; it is ``Any`` because that class cannot be imported here.
+    """
+    torch = importlib.import_module("torch")
+    cross_encoder = importlib.import_module("sentence_transformers").CrossEncoder
+    return cross_encoder(tag, max_length=max_length, activation_fn=torch.nn.Identity())
 
 
 def sigmoid_once(logits: Sequence[float]) -> list[float]:
