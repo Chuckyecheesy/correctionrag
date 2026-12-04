@@ -111,12 +111,16 @@ def test_constants_match_config(preset_name: str) -> None:
 def test_key_sets_are_identical(raw_presets: dict[str, dict]) -> None:
     lite = set(flatten_config(raw_presets["lite"]))
     full = set(flatten_config(raw_presets["full"]))
-    assert lite == full, f"only in lite: {sorted(lite - full)}; only in full: {sorted(full - lite)}"
+    assert lite == full, (
+        f"only in lite: {sorted(lite - full)}; only in full: {sorted(full - lite)}"
+    )
 
 
 def test_only_allowlisted_leaves_differ(raw_presets: dict[str, dict]) -> None:
     violations = parity_violations(raw_presets["lite"], raw_presets["full"])
-    assert violations == [], "preset drift outside PRESET_DIFF_ALLOWLIST:\n" + "\n".join(violations)
+    assert violations == [], (
+        "preset drift outside PRESET_DIFF_ALLOWLIST:\n" + "\n".join(violations)
+    )
 
 
 def test_allowlist_paths_exist_in_both_presets(raw_presets: dict[str, dict]) -> None:
@@ -146,7 +150,9 @@ def test_assert_preset_parity_passes() -> None:
     config_module.assert_preset_parity()
 
 
-def test_assert_preset_parity_raises(monkeypatch: pytest.MonkeyPatch, raw_presets: dict[str, dict]) -> None:
+def test_assert_preset_parity_raises(
+    monkeypatch: pytest.MonkeyPatch, raw_presets: dict[str, dict]
+) -> None:
     lite = copy.deepcopy(raw_presets["lite"])
     full = copy.deepcopy(raw_presets["full"])
     full["retrieval"]["max_parents"] = 6

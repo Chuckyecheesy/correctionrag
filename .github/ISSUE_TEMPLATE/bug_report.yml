@@ -1,0 +1,87 @@
+name: Bug report
+description: The engine produced a wrong answer, refused when it should not have, or crashed.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The funnel is designed to fail closed, so a *wrong verified
+        answer* is the most serious class of bug here — it means a gate let something through.
+
+        Please do not paste corpus documents you cannot share. A two-sentence fixture that
+        reproduces the gate behaviour is enough.
+
+        Security issues must not be filed here: see [SECURITY.md](../blob/main/SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The answer, refusal or trace, and what you expected instead.
+      placeholder: |
+        Asked: "What was Q3 revenue growth?"
+        Got: "Insufficient verified evidence in the sources"
+        Expected: the 21% figure from section 3, which the corpus contains.
+    validations:
+      required: true
+  - type: dropdown
+    id: preset
+    attributes:
+      label: Preset
+      options:
+        - lite
+        - full
+        - not preset-specific (contracts, config, docs, tooling)
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where it went wrong
+      options:
+        - Gate A (quote / fact parity)
+        - Gate B (NLI entailment)
+        - Gate C (critic)
+        - Retrieval / routing
+        - Ingestion / indexing
+        - Draft parsing / truncation
+        - CLI / config
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands, config overrides, and the smallest corpus that triggers it.
+      placeholder: |
+        1. pei-rag ingest ./fixtures/mini --preset lite
+        2. pei-rag ask "..." --preset lite --json
+        3. Observe exit_reason=VERIFICATION_FAILED
+    validations:
+      required: true
+  - type: textarea
+    id: trace
+    attributes:
+      label: RAGTrace (optional but very helpful)
+      description: Output of `pei-rag ask "..." --json`, with corpus text removed if you must.
+      render: json
+    validations:
+      required: false
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Python, OS, preset model tags, and the commit you ran.
+      placeholder: "Python 3.12.10, macOS 14.5, qwen3:8b / granite4.2:8b, 195e4a0"
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for the same failure.
+          required: true
+        - label: This is not a security vulnerability (those go through a private advisory).
+          required: true

@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "pei-rag"
 version = "0.1.0"
 description = "Neuro-symbolic Point-Evidence-Interpretation verified RAG engine for open-weight local models"
+readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 keywords = ["rag", "hallucination", "nli", "verification", "ollama", "qdrant", "langgraph"]
@@ -18,6 +19,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
+
 
 # Runtime stack (spec.md §3). Contracts and configuration deliberately depend on none of
 # this beyond pydantic + PyYAML, so the contract/parity suite runs without torch:
@@ -41,6 +43,11 @@ dependencies = [
     "typer>=0.12,<1",
     "rich>=13.7,<14",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Chuckyecheesy/correctionrag"
+Repository = "https://github.com/Chuckyecheesy/correctionrag"
+Issues = "https://github.com/Chuckyecheesy/correctionrag/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -92,6 +99,8 @@ known-first-party = ["config", "constants", "models", "errors", "graph", "retrie
 python_version = "3.11"
 strict = true
 mypy_path = "src"
+# src/ is the package-dir root, so a file has one module name (``errors``), not two.
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]

@@ -1,0 +1,67 @@
+name: Feature or design proposal
+description: Propose a capability, or argue that a specified behaviour is wrong.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This project is specification-first: behaviour is argued in `spec.md` before it is
+        written in code. A proposal that names the section it changes (or adds) is much
+        easier to accept than one that only names a symptom.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of change is this?
+      options:
+        - Implements something already specified (no spec change)
+        - Changes a specified behaviour
+        - Adds a new capability not yet specified
+        - Tooling, docs or developer experience
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What fails today, for whom, and how you noticed. Concrete cases beat abstractions.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: What the engine should do differently, stated so it can be tested.
+    validations:
+      required: true
+  - type: input
+    id: spec-section
+    attributes:
+      label: Spec section(s) affected
+      placeholder: "spec.md §10.2.1 (truncation), §12.2 (blocking packets)"
+    validations:
+      required: false
+  - type: textarea
+    id: gates
+    attributes:
+      label: Which gate or invariant does this touch?
+      description: |
+        Name any of Gate A/B/C, the deterministic assembly law, preset parity, the bounded
+        loop budgets, or fail-closed. If the proposal relaxes one, say what replaces the
+        guarantee — "the model usually gets it right" is not a replacement.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered, and why they lose
+    validations:
+      required: false
+  - type: checkboxes
+    id: offering
+    attributes:
+      label: Participation
+      options:
+        - label: I can open a PR for this.
+          required: false
+        - label: I can add the test rows this needs.
+          required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Read the specification first
+    url: https://github.com/Chuckyecheesy/correctionrag/blob/main/spec.md
+    about: Architecture, gate algorithms, contracts and the failure matrix. Most "why does it refuse?" questions are answered by §10–§12.
+  - name: Report a security vulnerability privately
+    url: https://github.com/Chuckyecheesy/correctionrag/security/advisories/new
+    about: Never open a public issue for a prompt-injection bypass, gate bypass or data-leak path.

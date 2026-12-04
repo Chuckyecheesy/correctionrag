@@ -8,7 +8,7 @@ No ML imports: this module must be importable with nothing but pydantic installe
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -118,7 +118,7 @@ class ClaimFingerprint(StrictModel):
     digest: str = Field(pattern=r"^[0-9a-f]{12}$")  # sha1(parent_id|squash(point).lower())[:12]
 
 
-class SchemaCode(str, Enum):
+class SchemaCode(StrEnum):
     """Draft-parse failure codes (spec.md §10.2). Distinct from GateACode: these never
     reach a verification gate — the claim is repaired or dropped before Gate A runs."""
 
@@ -183,7 +183,7 @@ class QueryRewriteOutput(StrictModel):
 # --------------------------------------------------------------------------- gate results
 
 
-class GateACode(str, Enum):
+class GateACode(StrEnum):
     QUOTE_TOO_SHORT = "QUOTE_TOO_SHORT"
     QUOTE_TOO_LONG = "QUOTE_TOO_LONG"
     QUOTE_NOT_FOUND = "QUOTE_NOT_FOUND"
@@ -219,7 +219,7 @@ class GateBResult(StrictModel):
     model_tag: str
 
 
-class FlawCategory(str, Enum):
+class FlawCategory(StrEnum):
     NONE = "NONE"
     NEGATION_FLIP = "NEGATION_FLIP"
     CONTEXT_OMISSION = "CONTEXT_OMISSION"
@@ -299,7 +299,7 @@ class VerificationOutcome(StrictModel):
 # ------------------------------------------------------------------------- output + trace
 
 
-class ExitReason(str, Enum):
+class ExitReason(StrEnum):
     VERIFIED = "VERIFIED"
     PARTIAL_VERIFIED = "PARTIAL_VERIFIED"
     INSUFFICIENT_RETRIEVAL = "INSUFFICIENT_RETRIEVAL"
