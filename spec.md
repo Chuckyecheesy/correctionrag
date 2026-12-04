@@ -2190,7 +2190,9 @@ The duplication is not accidental. `parse_draft` must inspect lengths *before*
 `AtomicClaim.model_validate`, because the schema's `max_length` would otherwise reject the
 claim before the truncation policy of §10.2.1 could apply — so the repair path reads
 constants while the validator reads literals. Appendix A is the authority; the literals
-above are its projection into the contract.
+above are its projection into the contract. `tests/unit/test_model_bounds.py` asserts every
+pair above — equality, both boundaries, and the nested `$defs` copy inside the schema that
+`format=` receives — so the duplication cannot drift silently.
 
 One ceiling that looks inconsistent and is not: `PEIDraftOutput.claims` admits up to **6**
 elements, while `limits.max_claims_per_draft` is **4**. The schema bound is the decoder's
@@ -2270,13 +2272,17 @@ while the only quantity the product measures — verified claim yield — does n
 not raise temperature to fix low recall.** Low recall is a retrieval problem (§21.5 step 1)
 or a prompt problem, and a hotter drafter masks both while burning the budget.
 
-A retry-only escalation band (`0.2–0.3`, to escape a repeated schema or formatting loop) is
-the only sanctioned form of non-zero sampling, and it is **not representable in the current
-contract**: the validator rejects any value other than `0.0`, and there is no
-`retry_temperature` field. Enabling it requires a contract change, not a YAML edit — a
-bounded per-role field, a `PRESET_DIFF_ALLOWLIST` decision, and a test that the value can
-never apply to a first pass. Until then, retries run at `0.0` and a formatting loop is
-escaped through the `FailurePacket.repair_hint` instead, which is the cheaper correction.
+**There is no retry temperature, and none is planned.** A retry-only escalation band
+(`0.2–0.3`) was considered for escaping a repeated schema or formatting loop and
+**rejected**: it trades a formatting loop for a quote-drift loop, and the second is harder
+to detect because it passes schema validation and only fails later at Gate A, after the full
+cost of the retry has been paid. Sampling is `0.0` for every structured call — first pass and
+retry alike — and no configuration can make it anything else (`_pinned_to_zero`, asserted by
+`tests/unit/test_config_parity.py::test_temperature_is_pinned_to_zero`). A retry differs from
+a first pass in what the model is *told* — `FailurePacket.repair_hint`, locked claims marked
+`DO NOT RE-EMIT` — not in how it is sampled. If a bounded retry field is ever added, it must
+arrive with a test proving it cannot apply to a first pass, a `PRESET_DIFF_ALLOWLIST`
+decision, and a `spec.md` change; until then the absent field is the guarantee.
 
 **Draft-parse and safe truncation (`DraftParseResult`).** Character bounds are enforced per
 claim, before schema validation (§10.2): `point` `MIN_POINT_CHARS = 12` to
