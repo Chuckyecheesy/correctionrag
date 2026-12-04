@@ -2132,7 +2132,251 @@ Model-dependent tests are marked `@pytest.mark.model` and excluded from CI by de
 8. `benchmarks/` run with the committed seed on both presets; measured values recorded in
    the release note, with any missed target stated explicitly.
 9. `spec.md`, `CLAUDE.md` and `.cursorrules` agree on every threshold and invariant. A
-   change to one without the others is an incomplete change.
+   change to one without the others is an incomplete change. §21 is the index of which
+   layer owns each parameter; use it to find every prose site that must move with a value.
+
+---
+
+## 21. End-to-end parameter architecture, safety invariants and calibration
+
+Every number in this engine has one owning layer, one file it is written in, and one
+mechanism that fails when it drifts. This section is the index of that mapping, of the
+safety invariant each parameter protects, and of the order in which parameters may be
+tuned. It introduces **no new parameters**: every value cited here already exists in
+`src/constants.py` (Appendix A), `config/lite.yaml` (§6.2) and `config/full.yaml` (§6.3).
+
+### 21.1 Preset and contract parity invariants
+
+Three parity rules hold the architecture together. They are enforced, not conventional.
+
+| Invariant | Enforced by | Failure it prevents |
+|---|---|---|
+| L12 preset parity | `scripts/check_config_parity.py` (CI) and `tests/unit/test_config_parity.py` | A preset that "scores better" because it quietly relaxed a threshold |
+| Constants ↔ YAML agreement | `test_constants_match_config` over 23 leaves (`CONSTANT_MAP`) | Appendix A documenting a design the engine does not run |
+| One schema source | Every contract inherits `StrictModel`; `format=` is generated from `model_json_schema()` | The decoder grammar and the validator disagreeing about what a claim is |
+
+**Config parity.** `config/lite.yaml` and `config/full.yaml` must remain identical at every
+leaf key outside `PRESET_DIFF_ALLOWLIST` (§6.4, 18 paths). Any tunable threshold updated in
+one preset must be updated identically in the other and mirrored in `src/constants.py`,
+unless it is explicitly refactored out of that duplication per Appendix A. The check is
+structural: it flattens both files to leaf paths and diffs them, so a key that is *missing*
+in one preset is as loud as a key that differs. Two allowlist guards keep the mechanism
+honest — `test_key_sets_are_identical` (no extra keys on either side) and
+`test_allowlist_paths_exist_in_both_presets` (no allowlist entry that is not a real leaf).
+A preset-local relaxation is never a valid calibration step; §21.5 exists because of that.
+
+**Single-source schemas (`src/models.py`).** All structured outputs — `PEIDraftOutput`,
+`AtomicClaim`, `Evidence`, `QueryRewriteOutput`, `CriticVerdict`, `FailurePacket` — inherit
+`StrictModel` (`extra="forbid"`, `str_strip_whitespace=True`) and serve as the single schema
+source for both the prompt grammar and the decoder `format=` argument. One object per
+contract feeds `model_json_schema()`; there is no hand-written JSON schema and no second
+copy of a field list in a prompt template. Never duplicate field bounds outside
+`src/models.py` and `src/constants.py`.
+
+The one deliberate exception is `RawDraftOutput` (§10.2 stage 1): `extra="ignore"` and
+`claims: list[Any]`, so that a single non-object element becomes one claim-level
+`FailurePacket` instead of failing the whole payload. It is the only documented `Any` in
+the codebase and it never enters `RAGState`.
+
+Bounds legitimately appear in two places, and the two must agree:
+
+| Field | `src/models.py` (validation) | `src/constants.py` (pre-validation repair) |
+|---|---|---|
+| `Evidence.exact_quote` | `min_length=24`, `max_length=1200` | `MIN_QUOTE_CHARS`, `MAX_QUOTE_CHARS` |
+| `AtomicClaim.point` | `min_length=12`, `max_length=400` | `MIN_POINT_CHARS`, `MAX_POINT_CHARS` |
+| `AtomicClaim.interpretation` | `min_length=8`, `max_length=320` | `MIN_INTERPRETATION_CHARS`, `MAX_INTERPRETATION_CHARS` |
+
+The duplication is not accidental. `parse_draft` must inspect lengths *before*
+`AtomicClaim.model_validate`, because the schema's `max_length` would otherwise reject the
+claim before the truncation policy of §10.2.1 could apply — so the repair path reads
+constants while the validator reads literals. Appendix A is the authority; the literals
+above are its projection into the contract.
+
+One ceiling that looks inconsistent and is not: `PEIDraftOutput.claims` admits up to **6**
+elements, while `limits.max_claims_per_draft` is **4**. The schema bound is the decoder's
+hard ceiling (a 7th claim is incoherent output); the limit is the engine's operative cap,
+applied in §10.2 stage 2 step 7 after one-claim-per-parent dedupe. The wider schema bound
+exists so that a model that over-produces is *trimmed with packets* rather than failing
+validation as a whole.
+
+**Where a number lives.** A change is complete only when all five placements agree:
+
+1. `src/constants.py` — the value and its name (Appendix A).
+2. `config/lite.yaml` and `config/full.yaml` — identically, unless the path is allowlisted.
+3. `PRESET_DIFF_ALLOWLIST` in `src/config.py` — only when the path becomes preset-specific.
+4. `CONSTANT_MAP` in `tests/unit/test_config_parity.py` — the assertion that 1 and 2 agree.
+5. This document — Appendix A, plus every prose site that cites the number (§9–§12, §21).
+
+`CLAUDE.md` and `.cursorrules` restate the invariants but not the numbers, so they need an
+edit only when an invariant or a law changes (§20 item 9).
+
+### 21.2 Chunking and the hybrid retrieval funnel
+
+**Parent–child hierarchy.** Documents are indexed twice. `ChildChunk` units of
+`CHILD_TOKENS = 200` with `CHILD_OVERLAP = 40` are the retrieval targets; each maps to one
+`ParentChunk` of `PARENT_TOKENS = 1000` that never crosses a section boundary. Child chunks
+maximise retrieval precision — a 200-token window matches a specific sentence rather than a
+section's topic — while parent roll-ups carry the surrounding context that drafting and
+verification need: the qualifier two sentences earlier, the scope clause in the previous
+paragraph, and the `NEGATION_TERMS` ("not", "never", "except", "unless", "however",
+"although", "contrary", "excluding", "prior to", "no longer") that only make sense within
+`NEGATION_WINDOW_CHARS = 200` of the quoted span. Retrieval returns children; every claim
+cites a parent.
+
+**Two-stage retrieval and reranking.**
+
+1. Fetch `PREFETCH_K = 50` candidates per retriever — dense (`bge-m3`) and sparse (BM25) —
+   and fuse them with Reciprocal Rank Fusion at `RRF_K = 60`, keeping the top
+   `CHILD_TOP_K = 25`. Fusion is rank-based on purpose: dense and sparse scores are not
+   commensurable, and normalising them to compare would introduce a per-corpus constant
+   nobody can calibrate.
+2. Score those 25 candidates with the cross-encoder reranker
+   (`BAAI/bge-reranker-v2-m3`, sigmoid applied exactly once) into `ScoredChild.rerank_score`
+   in `[0.0, 1.0]`, and classify `RetrievalResult.band` from `top_score`:
+   - **`HARD_LOW` (`< RERANK_LOW = 0.45`)** — noise floor. Discard the chunks. On the first
+     pass this is a **0-LLM-call** outcome: `ExitReason.INSUFFICIENT_RETRIEVAL` and
+     `FALLBACK_TEXT`. After a rewrite or repair pass it is the abort condition for the one
+     repair retrieval allowed by `MAX_REPAIR_RETRIEVALS = 1`; with locked claims already in
+     hand it degrades to `PARTIAL_VERIFIED` instead of discarding them (§12.4).
+   - **`MID` (`0.45 <= top_score < 0.75`)** — plausible but unproven. Trigger one query
+     rewrite (`QueryRewriteOutput`), bounded by `MAX_CONFIDENCE_REWRITES = 1` and by the
+     global `MAX_RETRIEVAL_PASSES = 3`. A second rewrite attempt is not a second chance; it
+     is a silent budget leak.
+   - **`HIGH` (`>= RERANK_HIGH = 0.75`)** — proceed straight to drafting. Rewriting a query
+     that already retrieved the right parent only risks losing it.
+3. Apply relative pruning at `SCORE_WINDOW = 0.15` — keep children with
+   `score >= top_score - 0.15` — then roll survivors up to at most `MAX_PARENTS = 4`
+   distinct parents. The window is relative, not absolute, because the reranker's scale
+   shifts with query type: a fixed 0.60 cut-off discards every parent on a paraphrase query
+   and none on a lexical one. Windowing happens *after* reranking (scores are comparable
+   only there) and *before* parent expansion (so a parent is pulled in once, not once per
+   surviving child).
+
+Claim caps bind the funnel's width: `MAX_CLAIMS_PER_PARENT = 1` means four parents can
+support at most four claims, and `MAX_CLAIMS_PER_DRAFT = 4` enforces that same number at the
+draft level. Both are `CLAIM_LIMIT_EXCEEDED` drops, both non-repairable (§10.2 stage 2 steps
+6–7). Raising one without the other only renames which layer drops the claim.
+
+### 21.3 Generation sampling and draft-parse guardrails
+
+**Drafter sampling is pinned, not tuned.** `LlmRoleCfg.temperature` is validated equal to
+`0.0` for all three structured roles (`src/config.py::_pinned_to_zero`), and the key is
+absent from both presets so the value comes from the schema default — it is the one
+parameter parity has nothing to compare, because no legal configuration can make it differ.
+The reason is that temperature buys variance the funnel has to pay for: higher temperature
+increases phrasing drift, which increases Gate A quote-matching failures, Gate B
+`NLI_NOT_ENTAILED` rejections and retry burn (`MAX_RETRIES = 2`, `MAX_LLM_CALLS = 18`),
+while the only quantity the product measures — verified claim yield — does not improve. **Do
+not raise temperature to fix low recall.** Low recall is a retrieval problem (§21.5 step 1)
+or a prompt problem, and a hotter drafter masks both while burning the budget.
+
+A retry-only escalation band (`0.2–0.3`, to escape a repeated schema or formatting loop) is
+the only sanctioned form of non-zero sampling, and it is **not representable in the current
+contract**: the validator rejects any value other than `0.0`, and there is no
+`retry_temperature` field. Enabling it requires a contract change, not a YAML edit — a
+bounded per-role field, a `PRESET_DIFF_ALLOWLIST` decision, and a test that the value can
+never apply to a first pass. Until then, retries run at `0.0` and a formatting loop is
+escaped through the `FailurePacket.repair_hint` instead, which is the cheaper correction.
+
+**Draft-parse and safe truncation (`DraftParseResult`).** Character bounds are enforced per
+claim, before schema validation (§10.2): `point` `MIN_POINT_CHARS = 12` to
+`MAX_POINT_CHARS = 400`, and `interpretation` `MIN_INTERPRETATION_CHARS = 8` to
+`MAX_INTERPRETATION_CHARS = 320`. Over-length fields may only be truncated **backward** up
+to `TRUNCATION_TOLERANCE_CHARS = 80` and only to the nearest `SENTENCE_TERMINATORS`
+(`.!?;`). The repair **must be refused** as `FIELD_OVERLENGTH_QUALIFIER` when the removed
+tail contains any `TRUNCATION_QUALIFIERS`: `not`, `never`, `except`, `unless`, `however`,
+`although`, `contrary`, `excluding`, `prior to`, `no longer`, `only`, `if`, `when`,
+`without`, `other than`, `rather than`.
+
+The tolerance is 80 characters rather than "whatever it takes" for a single reason: a
+repair step that removes a qualifier manufactures a fabrication and then certifies it.
+"All patients improved except those over 65" truncated to "All patients improved" would be
+the funnel's own output, not the model's. Beyond the tolerance the field is refused as
+`FIELD_OVERLENGTH` (no boundary inside the limit: `FIELD_OVERLENGTH_FRAGMENT`). Every
+applied truncation is recorded as a `FieldTruncation` in `DraftParseResult.truncations`; it
+does not increment `retry_count`.
+
+Draft handling never fails as a whole: only the envelope can (`ENVELOPE_UNPARSEABLE`). One
+401-character `point` costs one `FailurePacket`, not three sound claims and a 60–180 s
+regeneration.
+
+### 21.4 Verification gates A and B, and the assembly contract
+
+**Gate A (`GateAResult`, deterministic, < 5 ms, no model).** `Evidence.exact_quote` must be
+between `MIN_QUOTE_CHARS = 24` and `MAX_QUOTE_CHARS = 1200` and must appear in the cited
+parent either exactly or at `partial_ratio >= QUOTE_PARTIAL_RATIO_MIN = 98.0`; anything
+below is `QUOTE_NOT_FOUND`. Numbers, dates, units and named entities are compared as atoms
+under exact `Decimal`/entity parity — `FACT_PARITY_MISMATCH` — so "12%" cannot be verified
+by "about 12 percent" and `1,200` cannot match `1200` unless normalisation says so. The
+negation scan over `NEGATION_WINDOW_CHARS = 200` only sets `negation_flag`; it never fails a
+claim by itself. Gate A is where the closed world is enforced structurally: an unquoted fact
+has no way through.
+
+**Gate B (`GateBResult`, local NLI).** Premise is the verified quote, hypothesis is the
+claim's `point`. `P(entailment) >= NLI_ENTAILMENT_MIN = 0.85` **and**
+`P(contradiction) < NLI_CONTRADICTION_MAX = 0.05`, failing as `NLI_NOT_ENTAILED` or
+`NLI_CONTRADICTED`. An unknown label mapping raises `ModelLabelError` — it never defaults to
+PASS (L11). Gate B is the only place a probability is allowed to decide anything.
+
+**Gate C (`CriticVerdict`) runs only after A and B pass**, on a different model family (L4),
+because a critic called earlier spends budget auditing text that a string comparison would
+have rejected for free.
+
+| Safety invariant | Structural guarantee |
+|---|---|
+| An unquoted fact cannot be emitted | Gate A requires a literal or ≥98 partial match in the cited parent |
+| A mis-read number cannot be emitted | Gate A atom parity under `Decimal`/entity comparison |
+| A quote cannot entail a different claim | Gate B threshold on (quote, point) with contradiction as a veto |
+| An interpretation cannot exceed its parent | Gate C sees the full parent and must name a flaw from `FlawCategory` |
+| A verified claim cannot be rewritten | L9: locked claims are immutable; assembly is deterministic (L10) |
+| A failure cannot be presented as an answer | Zero verified claims always yield the exact `FALLBACK_TEXT` string |
+
+**Assembly contract.** Verified claims render under `HEADING_PREFIX = "## Verified answer"`,
+numbered in locked order, with `EXACT_MARK = ""` appended when
+`quote_match == "EXACT"` and `FUZZY_MARK = " (≈ paraphrase)"` when it is `"FUZZY"`. The
+marker is the only difference between an exact and a downgraded quote, and it is emitted
+from gate output rather than recomputed — assembly has no model and no judgement, so the
+fuzzy down-grade cannot be forgotten, reformatted or "cleaned up" in a later pass.
+
+### 21.5 Sequential bottleneck calibration order
+
+Calibration follows the pipeline left to right, one parameter family at a time, driven by
+`TraceEvent`, `Telemetry` and `FailurePacket` telemetry rather than by impression. Blind
+multi-parameter changes cannot be attributed: when three thresholds move together and the
+verified claim yield rises, nothing in the trace says which move caused it, and the next
+corpus regresses for an unknown reason. A parameter family is only tuned after the stage to
+its **left** is shown to be healthy, because retrieval error masquerades as verification
+error — a noisy premise produces `NLI_NOT_ENTAILED` exactly like a bad paraphrase does.
+
+| # | Stage | Symptom in telemetry | Parameter | Direction | Guardrail |
+|---|---|---|---|---|---|
+| 1 | Retrieval | `INSUFFICIENT_RETRIEVAL` on queries the corpus answers; strong secondary parents missing from `RetrievalResult.parents` | `rerank_low`, `rerank_high`, `score_window` | Widen the window or lower the floor | `rerank_low < rerank_high` is schema-enforced; one move per measurement |
+| 2 | Gate A quote bounds | Short atomic facts (table cells, spec lines) fail `QUOTE_TOO_SHORT` | `quote_min_chars` | `24 → 12–16` | Only for corpora of genuinely short facts; `>= 8` per schema |
+| 2 | Gate A quote bounds | `QUOTE_TOO_LONG` absent, yet long paragraph quotes dilute Gate B scores | `quote_max_chars` | `1200 → 500–600` | Never shorten below the parent's own sentence span; `<= 8192` |
+| 3 | Gate B NLI | Faithful paraphrases fail `NLI_NOT_ENTAILED` while quotes are proven | `nli_entailment_min` | `0.85 → 0.72–0.78` | Lower this **before** touching contradiction |
+| 3 | Gate B NLI | `NLI_CONTRADICTED` is rare and correct | `nli_contradiction_max` | `0.05` — leave tight | Loosening this admits qualifier and negation inversions, the exact class Gate C exists to catch |
+
+**Ordering rules.**
+
+1. **Retrieval first** (`rerank_low`, `rerank_high`, `score_window`). If a valid query exits
+   `INSUFFICIENT_RETRIEVAL`, or a strong secondary parent is pruned by `SCORE_WINDOW`, the
+   problem is upstream of every gate and no gate threshold will fix it.
+2. **Gate A quote bounds second** (`quote_min_chars`, `quote_max_chars`). Lower
+   `quote_min_chars` (`24 → 12–16`) only when short atomic facts fail length checks; lower
+   `quote_max_chars` (`1200 → 500–600`) when broad paragraph quotes pass Gate A
+   (`QUOTE_TOO_LONG` absent) but dilute Gate B NLI scores. Both remain inside their schema
+   bounds, and both are parity-checked, so a calibration here lands in both presets.
+3. **Gate B last** (`nli_entailment_min`, `nli_contradiction_max`). If faithful paraphrases
+   fail with `NLI_NOT_ENTAILED`, lower `nli_entailment_min` (`0.85 → 0.72–0.78`) **before**
+   relaxing `nli_contradiction_max` (`0.05`). Contradiction bounds stay tight: they are what
+   blocks qualifier and negation inversions, the failure mode no amount of entailment
+   tolerance can recover.
+
+**A calibration change is complete only when** the trace shows the targeted symptom gone,
+`scripts/check_config_parity.py` exits 0, `test_constants_match_config` passes for both
+presets, the benchmark numbers of §18.4 are re-measured, and the change is recorded in the
+release note with the observed delta. One parameter family per change; never a
+preset-local relaxation; never temperature as a recall lever.
 
 ---
 
