@@ -1102,7 +1102,7 @@ Two collections in local Qdrant:
 
 | Collection | Vectors | Payload |
 |---|---|---|
-| `pei_children` | `dense` (1024, Cosine) + `sparse` (sparse vector, IDF off) | `child_id`, `parent_id`, `doc_id`, `text`, `ordinal` |
+| `pei_children` | `dense` (1024, Cosine) + `sparse` (sparse vector, `Modifier.IDF`) | `child_id`, `parent_id`, `doc_id`, `text`, `ordinal` |
 | `pei_parents` | `dense` (1024, Cosine) | `parent_id`, `doc_id`, `title`, `heading_path`, `text`, `token_count` |
 
 Parents are stored with a dense vector so that `retrieve(ids=[...])` returns the verbatim
@@ -1110,12 +1110,21 @@ text in one round trip, and so that a future parent-level semantic pass needs no
 
 Dense embedding is `POST /api/embed` on Ollama with `model=bge-m3` and batched `input`
 (batch 32), then L2-normalised client-side before upsert. Sparse embedding is
-`fastembed.SparseTextEmbedding("Qdrant/bm25")`, which computes BM25 term weights locally.
-The server-side `Document` + `Modifier.IDF` path is **not** used because embedded local
-mode has no server-side inference; using it would silently index empty sparse vectors.
+`fastembed.SparseTextEmbedding("Qdrant/bm25")`, which computes the term-frequency half of
+BM25 locally. The server-side `Document` inference path (`model="qdrant/bm25"`) is
+unavailable in embedded mode — there is no server to run it — so encoding stays client-side.
+IDF is the other half: fastembed deliberately omits it (`requires_idf=True`), so the index
+**must** be created with `modifier="idf"` and Qdrant applies collection-level IDF at query
+time. With the modifier off the lexical retriever silently degrades to TF-only scoring that
+still looks like BM25 from the outside. Two encoder defaults matter for a non-English
+corpus: the Snowball stemmer and stopword list default to `language="english"`, and
+`avg_len` defaults to 256 tokens, so ingestion passes the measured mean child length.
 
-Point ids are the `child_id` / `parent_id` strings, so re-ingesting the same corpus is an
-idempotent `upsert`. `--wipe` deletes and recreates both collections; it is the only
+Qdrant accepts only unsigned integers or UUIDs as point ids, so the logical ids are mapped
+at the storage boundary: the stored id is `uuid5(NAMESPACE_URL, "pei-rag:" + child_id)`
+(`src/ingestion/ids.py`), while `child_id` / `parent_id` stay in the payload and in every
+citation. The derivation is deterministic, so re-ingesting the same corpus is an idempotent
+`upsert`. `--wipe` deletes and recreates both collections; it is the only
 operation permitted to drop data and must require `--yes`.
 
 ---
@@ -1125,23 +1134,32 @@ operation permitted to drop data and must require `--yes`.
 ### 9.1 Fusion
 
 ```python
+from retrieval.fusion import qdrant_rrf_k
+
 hits = client.query_points(
     collection_name="pei_children",
     prefetch=[
         models.Prefetch(query=dense_vec, using="dense", limit=cfg.retrieval.prefetch_k),
         models.Prefetch(query=sparse_vec, using="sparse", limit=cfg.retrieval.prefetch_k),
     ],
-    query=models.FusionQuery(fusion=models.Fusion.RRF),
+    # RrfQuery, not FusionQuery: FusionQuery has no k field and silently uses Qdrant's
+    # default k=2 over 0-based ranks, which is a different weighting from the configured one.
+    query=models.RrfQuery(rrf=models.Rrf(k=qdrant_rrf_k(cfg.retrieval.rrf_k))),
     limit=cfg.retrieval.child_top_k,
     with_payload=True,
     with_vectors=False,
 )
 ```
 
-`RRF_K = 60` is Ollama-independent and fixed: `score = Σ 1/(k + rank_i)`. RRF is used
-because dense and sparse scores are not on a comparable scale and any weighted sum would
-require per-corpus calibration that a local, single-operator deployment cannot maintain.
-RRF needs no normalisation and no tuning; that is its entire justification.
+`RRF_K = 60` is the paper's constant, and the formula is `score = Σ 1/(k + rank_i)` with
+`rank` starting at 1 (Cormack, Clarke and Büttcher, SIGIR 2009). Qdrant scores
+`1/(k + position)` with `position` starting at 0 and defaults to `k = 2`, so the configured
+60 must reach the engine as `k = 61`; `retrieval.fusion.qdrant_rrf_k` is the only place
+that translation happens, and `test_qdrant_honours_the_translated_k` (§19.1 R6) proves the
+value arrives. RRF is used because dense and sparse scores are not on a comparable scale and
+any weighted sum would require per-corpus calibration that a local, single-operator
+deployment cannot maintain. It needs no score normalisation; `k` stays weakly sensitive and
+is the only knob.
 
 Sparse queries are built from the user query plus `key_terms` from the rewriter, joined
 with spaces and encoded by the same BM25 encoder used at index time (mandatory — a
@@ -1152,15 +1170,24 @@ different tokenizer would produce indices that do not intersect the index).
 All 25 fused candidates are scored by the cross-encoder with `(query, child_text)` pairs:
 
 ```python
+# predict() applies its own activation, and for num_labels == 1 that is nn.Sigmoid, so the
+# CrossEncoder is built with activation_fn=torch.nn.Identity and this is the only sigmoid.
 logits = reranker.predict(pairs, batch_size=cfg.models.reranker.batch_size)  # raw, 1-D
-probs  = 1.0 / (1.0 + np.exp(-logits))                                        # exactly once
+probs  = rerank.sigmoid_once(logits)                                          # exactly once
 ```
 
-`sigmoid` is applied in exactly one place (`reranker._to_probability`) and nowhere else.
+`sigmoid` is applied in exactly one place (`retrieval.rerank.sigmoid_once`, wrapped by
+`reranker._to_probability`) and nowhere else — the model is constructed with
+`activation_fn=torch.nn.Identity()` (`retrieval.rerank.RERANKER_ACTIVATION`) because
+`bge-reranker-v2-m3` has `num_labels == 1`, so `CrossEncoder.predict` would otherwise apply
+its own sigmoid first. `config.reranker.activation = "sigmoid"` names that single post-hoc
+mapping; it is not the constructor argument.
 `bge-reranker-v2-m3` scores are logits in roughly `[-11, 11]`; a double sigmoid collapses
 the usable range into `[0.5, 0.73]`, which makes `0.75` unreachable and `0.45` almost
-always true — turning the entire routing design into a silent no-op. `test_reranker_sigmoid`
-asserts `0 <= p <= 1`, strict monotonicity, and that `p(logit=2.0) > 0.85`.
+always true — turning the entire routing design into a silent no-op. `test_sigmoid_once_is_a_single_activation`
+asserts the exact anchors, and `test_double_activation_would_make_the_bands_a_no_op`
+(§19.1 P8) proves the failure mode: a second application lands every score between
+`rerank_low` and `rerank_high`, so no query could ever be `HARD_LOW` or `HIGH`.
 
 The retrieval query used for reranking is the **original user query**, not the rewritten
 ones, unless the pass was a rewrite pass — in which case every active query is scored
@@ -2066,6 +2093,9 @@ deleted or weakened to make a change pass.
 | **R3** | Post-rewrite below floor | rewrite yields `0.40` | `HARD_LOW` -> assemble/fallback, exactly 1 LLM call |
 | **R4** | Window selection | scores `[0.80,0.79,0.70,0.60,0.50]` | parents for 0.80/0.79/0.70/0.60 (0.65 floor), max 4 |
 | **R5** | Parent dedupe | 3 children of one parent in window | one parent expanded, 3 children collapsed |
+| **R6** | RRF constant reaches Qdrant | `rrf_k=60`, point ranked first in one list only | query uses `Rrf(k=61)`; embedded score is `1/2` at `k=2` and `1/61` at `k=61` |
+| **R7** | Sparse index carries the IDF modifier | 10 docs, one rare term | collection modifier is `idf`; rare-term score > common-term score |
+| **R8** | Logical id maps to a point id | `c_0123456789ab` | UUIDv5, stable across calls, distinct per logical id |
 | **G1** | `max_retries=2` termination | critic fails every attempt | exactly 3 drafts, `retry_count==2`, one `assemble`, `PARTIAL_VERIFIED` or fallback |
 | **G2** | Locked claims immutable across retries | 1 pass + 2 fails | locked claim bytes identical before/after; not re-sent for emission |
 | **G3** | Gate C-only failure does not re-retrieve | `CAUSAL_LEAP` packets only | route `draft_pei`, `repair_retrievals==0` |
@@ -2077,6 +2107,7 @@ deleted or weakened to make a change pass.
 | **P1** | Config parity | `lite` vs `full` | diff ⊆ allowlist; relaxed threshold raises `PresetParityError` |
 | **P2** | Model family collision | `drafter.family == critic.family` | `ModelFamilyCollision` at build |
 | **P3** | Reranker double-sigmoid guard | logits `[-11,-2,0,2,11]` | monotone, `p(2.0) > 0.85`, none exactly 0.5 except at 0 |
+| **P8** | Reranker activation is applied once | constructor kwargs + `predict()` | `activation_fn=Identity`; `sigmoid_once` matches `1/(1+e^-x)`; two applications leave `rerank_high` unreachable |
 | **D1** | One over-length point, siblings sound | point 460 chars + 3 valid claims | siblings verified; point truncated at a boundary; `truncations` records it; **`retry_count` unchanged**, no extra LLM call |
 | **D2** | Over-length tail drops a qualifier | 430-char point whose tail contains "except" | claim dropped `FIELD_OVERLENGTH_QUALIFIER`, repairable packet; siblings unaffected |
 | **D3** | Over-length with no sentence boundary | 430-char point, no terminator | `FIELD_OVERLENGTH_FRAGMENT`, repairable, no truncation attempted |
@@ -2231,7 +2262,8 @@ cites a parent.
    and fuse them with Reciprocal Rank Fusion at `RRF_K = 60`, keeping the top
    `CHILD_TOP_K = 25`. Fusion is rank-based on purpose: dense and sparse scores are not
    commensurable, and normalising them to compare would introduce a per-corpus constant
-   nobody can calibrate.
+   nobody can calibrate. The configured `RRF_K` is the paper's 1-based constant; Qdrant
+   ranks from 0, so the query passes `RRF_K + 1` (§9.1).
 2. Score those 25 candidates with the cross-encoder reranker
    (`BAAI/bge-reranker-v2-m3`, sigmoid applied exactly once) into `ScoredChild.rerank_score`
    in `[0.0, 1.0]`, and classify `RetrievalResult.band` from `top_score`:
@@ -2425,7 +2457,7 @@ SCORE_WINDOW = 0.15
 MAX_PARENTS = 4
 CHILD_TOP_K = 25
 PREFETCH_K = 50
-RRF_K = 60
+RRF_K = 60          # paper convention (1-based ranks); Qdrant is passed RRF_K + 1
 
 MAX_RETRIES = 2
 MAX_CONFIDENCE_REWRITES = 1
