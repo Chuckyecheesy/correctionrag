@@ -9,6 +9,7 @@ the failure mode this project exists to remove gets reintroduced.
 from __future__ import annotations
 
 from constants import FALLBACK_TEXT
+from graph.claims import claim_fingerprint
 from graph.routing import blocking_packets
 from models import ExitReason
 from state import RAGState
@@ -45,7 +46,8 @@ def assemble_answer(state: RAGState) -> tuple[str, ExitReason]:
 
     lines = ["## Verified answer", ""]
     for index, claim in enumerate(locked, 1):
-        gate_a = state.gate_a.get(claim.claim_id)
+        # Engine identity, not the model id: drafter ids repeat across attempts.
+        gate_a = state.gate_a.get(claim_fingerprint(claim))
         exact = gate_a is not None and gate_a.quote_match == "EXACT"
         marker = "" if exact else PARAPHRASE_MARKER
         lines.append(f"{index}. {claim.point} {claim.interpretation} [{claim.parent_id}]")

@@ -21,7 +21,6 @@ from graph.routing import repair_update
 from llm.structured import structured_call
 from models import (
     AtomicClaim,
-    CriticVerdict,
     ExitReason,
     FailurePacket,
     FieldTruncation,
@@ -30,7 +29,6 @@ from models import (
     QueryRewriteOutput,
     SchemaCode,
     TraceEvent,
-    VerificationOutcome,
 )
 from prompts import render
 from retrieval.service import Retriever
@@ -194,6 +192,21 @@ def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
     """
     claims = state.draft.claims if state.draft is not None else []
     outcome = run_funnel(claims, state.parents_by_id, state.query, cfg)
+    a_pass = [
+        claim
+        for claim, result in zip(claims, outcome.gate_a, strict=True)
+        if result.passed
+    ]
+    b_pass = [
+        claim
+        for claim, result in zip(a_pass, outcome.gate_b, strict=True)
+        if result.passed
+    ]
+    if len(b_pass) != len(outcome.gate_c):
+        raise ValueError(
+            f"{len(b_pass)} B-passing claims but {len(outcome.gate_c)} C verdicts; "
+            "positional binding would be wrong"
+        )
     packets = [*state.failure_packets, *outcome.packets]
     telemetry = state.telemetry.model_copy(
         update={"llm_calls": state.telemetry.llm_calls + len(outcome.gate_c)}
@@ -206,16 +219,34 @@ def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
             "passed_a": outcome.claims_passed_a,
             "passed_b": outcome.claims_passed_b,
             "locked": len(outcome.locked),
-            "failed": len(outcome.failed),
             "packets": len(packets),
         },
     )
     return {
-        # Existing entries win: drafter ids restart at c01 each attempt, and a later
-        # claim sharing an id must not rewrite the Gate A marker of an already-locked one.
-        "gate_a": {**{r.claim_id: r for r in outcome.gate_a}, **state.gate_a},
-        "gate_b": {**{r.claim_id: r for r in outcome.gate_b}, **state.gate_b},
-        "gate_c": {**_verdicts_by_claim(outcome), **state.gate_c},
+        # Keyed by fingerprint, not the model id: drafter ids restart at c01 every
+        # attempt, so two different points can share an id. Existing entries win, because
+        # a locked claim's original verification must not be rewritten by a redraft.
+        "gate_a": {
+            **{
+                claim_fingerprint(claim): result
+                for claim, result in zip(claims, outcome.gate_a, strict=True)
+            },
+            **state.gate_a,
+        },
+        "gate_b": {
+            **{
+                claim_fingerprint(claim): result
+                for claim, result in zip(a_pass, outcome.gate_b, strict=True)
+            },
+            **state.gate_b,
+        },
+        "gate_c": {
+            **{
+                claim_fingerprint(claim): verdict
+                for claim, verdict in zip(b_pass, outcome.gate_c, strict=True)
+            },
+            **state.gate_c,
+        },
         "locked_claims": dedupe_by_fingerprint([*state.locked_claims, *outcome.locked]),
         "attempt_locked_count": len(outcome.locked),
         "failure_packets": packets,
@@ -246,16 +277,6 @@ def assemble(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
     )
     return {"final_answer": answer, "exit_reason": reason, "trace": [event]}
 
-
-def _verdicts_by_claim(outcome: VerificationOutcome) -> dict[str, CriticVerdict]:
-    """Bind C verdicts to ids: the outcome stores them as a bare, B-order list."""
-    passed_ids = [result.claim_id for result in outcome.gate_b if result.passed]
-    if len(passed_ids) != len(outcome.gate_c):
-        raise ValueError(
-            f"{len(passed_ids)} B-passing claims but {len(outcome.gate_c)} C verdicts; "
-            "positional binding would be wrong"
-        )
-    return dict(zip(passed_ids, outcome.gate_c, strict=True))
 
 
 def retrieve(state: RAGState, cfg: AppConfig, retriever: Retriever) -> dict[str, Any]:

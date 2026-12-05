@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from constants import FALLBACK_TEXT
 from graph.assembly import abridge, assemble_answer
+from graph.claims import claim_fingerprint
 from models import (
     AtomicClaim,
     ExitReason,
@@ -80,7 +81,9 @@ def make_state(
             "parents_by_id": {P1: make_parent()},
             "draft": PEIDraftOutput(claims=[claim]),
             "locked_claims": [claim] if locked is None else locked,
-            "gate_a": gate_a if gate_a is not None else {"c01": make_gate_a()},
+            "gate_a": gate_a
+            if gate_a is not None
+            else {claim_fingerprint(claim): make_gate_a()},
             "failure_packets": packets or [],
             "unanswerable_aspects": aspects or [],
             "trace": trace or [],
@@ -104,6 +107,34 @@ def test_fuzzy_quote_is_marked_as_a_paraphrase() -> None:
     answer, _ = assemble_answer(make_state(gate_a={"c01": make_gate_a("FUZZY")}))
 
     assert "(≈ paraphrase)  (note 1)" in answer
+
+
+def test_duplicate_model_ids_keep_separate_gate_markers() -> None:
+    """Two attempts can both name their claim c01. Keying by model id would reuse attempt
+    one's EXACT marker for attempt two's fuzzy quote and hide the paraphrase."""
+    fuzzy = AtomicClaim.model_validate(
+        {
+            "claim_id": "c01",
+            "point": "Costs fell in every region.",
+            "evidence": [
+                {"parent_id": P1, "exact_quote": "Costs fell across every region last year."}
+            ],
+            "interpretation": "Costs declined across the region.",
+        }
+    )
+    state = make_state(
+        locked=[make_claim(), fuzzy],
+        gate_a={
+            claim_fingerprint(make_claim()): make_gate_a("EXACT"),
+            claim_fingerprint(fuzzy): make_gate_a("FUZZY"),
+        },
+    )
+
+    answer, _ = assemble_answer(state)
+
+    assert answer.count("(≈ paraphrase)") == 1
+    assert "(≈ paraphrase)  (note 2)" in answer
+    assert "(≈ paraphrase)  (note 1)" not in answer
 
 
 def test_partial_coverage_disclaimer_appears_with_a_rejection() -> None:
