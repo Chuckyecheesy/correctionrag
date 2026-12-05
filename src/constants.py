@@ -11,6 +11,8 @@ on this module transitively and the contract suite must run without the ML stack
 
 from __future__ import annotations
 
+import re
+
 # The exact, unmodified refusal string. Diagnostics live in ``exit_reason`` and the
 # RAGTrace, never in user-visible text (spec.md §12.3).
 FALLBACK_TEXT = "Insufficient verified evidence in the sources"
@@ -42,6 +44,62 @@ MAX_QUOTE_CHARS = 600
 # ~800 tokens and cannot fit a 512-position model (§11.3).
 MAX_EVIDENCE_PER_CLAIM = 1
 QUOTE_PARTIAL_RATIO_MIN = 98.0
+
+# --- Gate A: atom extraction (spec.md §11.2 A4) ------------------------------------
+# Numbers, then years, then capitalised entity tokens. A year is a bare four-digit number
+# tagged YEAR; the tag only changes how `missing_atoms` reads, never the comparison rule.
+NUMBER_RE = re.compile(
+    r"(?<![\w.])"
+    r"(?P<sign>[+-])?"
+    r"(?P<value>\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:\.(?P<frac>\d+))?"
+    r"\s*"
+    r"(?P<unit>%|percent(?:age)?|billion|bn|million|mn|thousand)?",
+    re.IGNORECASE,
+)
+YEAR_RE = re.compile(r"(?<![\w.])(?:1[89]\d{2}|2[01]\d{2})(?![\w.])")
+ENTITY_TOKEN_RE = re.compile(r"[A-Z][A-Za-z0-9]*(?:[.'-][A-Za-z0-9]+)*")
+CONNECTORS: frozenset[str] = frozenset(
+    {"of", "the", "and", "for", "de", "van", "von", "&"}
+)
+# Sentence-initial words that are capitalised but not entities. Comparison is casefolded,
+# so this list is lowercase. Presence in the parent is still required for every other
+# capitalised token.
+COMMON_SENTENCE_WORDS: frozenset[str] = frozenset(
+    {
+        "a", "about", "above", "according", "across", "after", "again", "against",
+        "all", "almost", "along", "already", "also", "although", "always", "among",
+        "an", "and", "another", "any", "anyone", "anything", "anywhere", "apparently",
+        "approximately", "arguably", "around", "as", "at", "because", "before", "behind",
+        "below", "beneath", "beside", "besides", "between", "beyond", "both", "briefly",
+        "but", "by", "certain", "certainly", "clearly", "consequently", "conversely",
+        "currently", "despite", "different", "down", "during", "each", "either", "else",
+        "entirely", "especially", "even", "eventually", "ever", "every", "everyone",
+        "everything", "everywhere", "exactly", "except", "far", "few", "finally", "first",
+        "following", "for", "four", "from", "fully", "furthermore", "generally", "given",
+        "half", "he", "hence", "her", "here", "his", "how", "however", "i", "if",
+        "importantly", "in", "increasingly", "instead", "into", "it", "its", "just",
+        "largely", "last", "later", "least", "less", "likely", "likewise", "mainly",
+        "many", "maybe", "meanwhile", "more", "moreover", "most", "mostly", "much", "my",
+        "near", "nearly", "neither", "nevertheless", "never", "next", "no", "nobody",
+        "none", "nonetheless", "not", "nothing", "notably", "now", "nowhere", "numerous",
+        "obviously", "of", "off", "often", "on", "once", "one", "only", "onto", "or",
+        "other", "otherwise", "our", "out", "over", "overall", "partly", "perhaps",
+        "particularly", "per", "possibly", "presumably", "previously", "probably", "quite",
+        "rarely", "rather", "recently", "regarding", "relatively", "roughly", "same",
+        "second", "seldom", "several", "she", "shortly", "significantly", "similar",
+        "similarly", "since", "slightly", "so", "some", "somebody", "someone", "something",
+        "sometimes", "somewhat", "somewhere", "soon", "specifically", "still", "such",
+        "surprisingly", "than", "that", "the", "their", "them", "then", "there", "therefore",
+        "these", "they", "third", "this", "those", "though", "three", "through",
+        "throughout", "thus", "till", "to", "today", "tomorrow", "too", "toward",
+        "towards", "true", "twice", "two", "typically", "ultimately", "under", "unless",
+        "unlikely", "until", "up", "upon", "us", "usually", "various", "very", "via",
+        "we", "what", "when", "where", "whereas", "whether", "which", "while", "who",
+        "whole", "whom", "whose", "why", "widely", "with", "within", "without", "yet",
+        "you", "your",
+    }
+)
 
 # --- Gate B: NLI thresholds and window ---------------------------------------------
 NLI_ENTAILMENT_MIN = 0.85

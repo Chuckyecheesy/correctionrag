@@ -1510,8 +1510,7 @@ Canonicalisation:
   documented in the failure `detail` so a human can see why a correct-looking claim failed.
 
 Entity extraction: tokenise `point + interpretation`; a token is entity-like if
-`ENTITY_TOKEN_RE` matches and it is not in the 300-entry `COMMON_SENTENCE_WORDS`
-allowlist. Build maximal spans across `CONNECTORS`. For each span, require **every
+`ENTITY_TOKEN_RE` matches and it is not in the `COMMON_SENTENCE_WORDS` allowlist. Build maximal spans across `CONNECTORS`. For each span, require **every
 non-connector token** to appear in `normalize(parent.text)` with word boundaries,
 case-insensitively. Rationale: a source often introduces an acronym in one sentence and
 uses it later, so whole-span containment would produce false failures; per-token presence
@@ -2494,6 +2493,13 @@ MIN_QUOTE_CHARS = 24
 MAX_QUOTE_CHARS = 600      # 600 + 400 point chars fits 512 positions at 2 chars/token
 MAX_EVIDENCE_PER_CLAIM = 1 # two quotes (804 tokens) cannot fit, so one quote per claim
 QUOTE_PARTIAL_RATIO_MIN = 98.0
+
+# Gate A atom extraction (spec §11.2 A4)
+NUMBER_RE = re.compile(...)        # value + optional frac + optional unit
+YEAR_RE = re.compile(...)          # bare four-digit year, tagged for missing_atoms only
+ENTITY_TOKEN_RE = re.compile(...)  # capitalised token, connectors joined into spans
+CONNECTORS = frozenset({"of", "the", "and", "for", "de", "van", "von", "&"})
+COMMON_SENTENCE_WORDS = frozenset({...})  # capitalised sentence words that are not entities
 
 # Draft-parse limits (spec §10.2.1)
 MIN_POINT_CHARS = 12
