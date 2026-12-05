@@ -57,7 +57,9 @@ dev = [
     "pytest-asyncio>=0.23,<1",
     "respx>=0.21,<1",
     "ruff>=0.6,<1",
-    "mypy>=1.11,<2",
+    # 2.x is the floor that can read numpy's PEP 695 stub aliases while the project still
+    # type-checks against its 3.11 runtime floor.
+    "mypy>=2.0,<3",
 ]
 
 # cli.py arrives with the graph layer (spec.md §4). The entry point is declared here so the

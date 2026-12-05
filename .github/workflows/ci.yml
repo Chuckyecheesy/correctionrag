@@ -48,7 +48,7 @@ jobs:
             "pytest>=8.0,<10" \
             "pytest-cov>=5.0,<7" \
             "ruff>=0.6,<1" \
-            "mypy>=1.11,<2"
+            "mypy>=2.0,<3"
 
       - name: Preset parity (lite vs full)
         run: python scripts/check_config_parity.py
