@@ -68,7 +68,9 @@ options     = {temperature: 0.0, seed: 42, num_ctx: 16384, num_predict: <per rol
 - `num_ctx=16384` is **never** omitted. Ollama's 4096 default — and any explicit `num_ctx`
   above `num_ctx - (num_ctx - num_keep) / 2`, which is 8,194 of 16,384 — truncates the
   prompt, keeping the first few tokens and the tail; that deletes the closed-world system
-  rules. `src/llm/budget.py` and the `prompt_eval_count` check enforce it.
+  rules. `src/llm/budget.py` enforces it: an over-budget prompt is rejected before the
+  call, and a response whose `prompt_eval_count` is missing, or within one of the shift
+  limit, is rejected after it.
 - `format=` takes the pydantic schema, not a string like `"json"`.
 - `num_predict`: 512 rewriter, 2048 drafter, 768 critic.
 - No retry loop inside the LLM layer. A `ValidationError` becomes one `FailurePacket`
@@ -189,6 +191,7 @@ Rules for tests:
 ## Definition of done
 
 `pytest -m "not model"` green, `ruff check` clean, `mypy --strict src` clean,
-`python scripts/check_config_parity.py` exit 0, and `spec.md` + `CLAUDE.md` +
+`python scripts/check_config_parity.py` and `python scripts/check_doc_sync.py` exit 0, and
+`spec.md` + `CLAUDE.md` +
 `.cursorrules` agree on any threshold you touched. A change that updates one of the three
 documents and not the others is incomplete.

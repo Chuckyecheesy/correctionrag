@@ -82,6 +82,7 @@ assistants.
 | **L10** | The final answer is assembled deterministically from verified data. | No LLM call is permitted in `assemble`. |
 | **L11** | Verification fails closed. | Unknown NLI label, malformed critic JSON, or a missing `id2label` entry raises; it never defaults to PASS. |
 | **L12** | `config/lite.yaml` and `config/full.yaml` differ only in an allowlisted set of keys. | Enforced by `scripts/check_config_parity.py` in CI and in `tests/unit/test_config_parity.py`. |
+| **L13** | `spec.md`, `CLAUDE.md` and `.cursorrules` state the same constants as `src/constants.py`. | Enforced by `scripts/check_doc_sync.py` in CI. A document that quotes a value the engine does not run is a bug, not a preference; `spec.md` still wins on wording. |
 
 ### 2.1 Explicit non-goals
 
@@ -195,6 +196,12 @@ limit means the middle of the prompt was discarded, and the response is rejected
 believed. An estimate can be wrong; a count does not have to *equal* the limit to prove that
 truncation happened.
 
+A response that omits `prompt_eval_count` entirely is rejected too. The field is the only
+exact evidence that the prompt arrived intact; if an Ollama build, a proxy or an error path
+drops it, `assert_not_truncated` fails closed rather than reading absence as proof of no
+truncation. The estimate can be optimistic for dense JSON or CJK text below 2 chars/token;
+the count is the backstop, so it can never be optional.
+
 ### 3.3 Model lifecycle
 
 Load-once, never per request. Heavy artefacts are cached process-wide:
@@ -288,6 +295,7 @@ correctionrag/
 ├── scripts/
 │   ├── download_models.py         # ollama pull + HF warm cache, resumable
 │   ├── check_config_parity.py     # CI gate for L12
+│   ├── check_doc_sync.py          # CI gate for L13: constants vs the three documents
 │   ├── ingest.py                  # thin wrapper over ingestion.indexer
 │   └── audit_claims.py            # human-audit sampler for the UCR metric (§18.4)
 │
@@ -2197,7 +2205,7 @@ Model-dependent tests are marked `@pytest.mark.model` and excluded from CI by de
    `--yes`.
 4. `pytest -m "not model"` green, coverage ≥ 90% on `verification/` and `graph/routing.py`.
 5. `ruff check` and `mypy --strict src` clean.
-6. `python scripts/check_config_parity.py` exits 0.
+6. `python scripts/check_config_parity.py` and `python scripts/check_doc_sync.py` exit 0.
 7. `pei-rag ask` on three fixture questions yields the three expected `exit_reason`s
    (`VERIFIED`, `PARTIAL_VERIFIED`, `INSUFFICIENT_RETRIEVAL`).
 8. `benchmarks/` run with the committed seed on both presets; measured values recorded in
@@ -2205,6 +2213,8 @@ Model-dependent tests are marked `@pytest.mark.model` and excluded from CI by de
 9. `spec.md`, `CLAUDE.md` and `.cursorrules` agree on every threshold and invariant. A
    change to one without the others is an incomplete change. §21 is the index of which
    layer owns each parameter; use it to find every prose site that must move with a value.
+   `scripts/check_doc_sync.py` enforces the mechanical part in CI (law L13); review still
+   owns the prose.
 
 ---
 
@@ -2224,6 +2234,7 @@ Three parity rules hold the architecture together. They are enforced, not conven
 |---|---|---|
 | L12 preset parity | `scripts/check_config_parity.py` (CI) and `tests/unit/test_config_parity.py` | A preset that "scores better" because it quietly relaxed a threshold |
 | Constants ↔ YAML agreement | `test_constants_match_config` over 23 leaves (`CONSTANT_MAP`) | Appendix A documenting a design the engine does not run |
+| Constants ↔ documents agreement (L13) | `scripts/check_doc_sync.py` (CI) over Appendix A, `CLAUDE.md` §7 and `.cursorrules` | A document advertising a 1,200-char quote cap two commits after `MAX_QUOTE_CHARS` became 600 |
 | One schema source | Every contract inherits `StrictModel`; `format=` is generated from `model_json_schema()` | The decoder grammar and the validator disagreeing about what a claim is |
 
 **Config parity.** `config/lite.yaml` and `config/full.yaml` must remain identical at every

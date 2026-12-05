@@ -5,7 +5,7 @@ PRESET ?= lite
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev test test-model lint fmt typecheck parity check ingest ask eval clean
+.PHONY: help install dev test test-model lint fmt typecheck parity docsync check ingest ask eval clean
 
 help:  ## Show this list
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -34,7 +34,10 @@ typecheck:  ## mypy strict over src/
 parity:  ## lite/full config parity gate (must exit 0)
 	$(PYTHON) scripts/check_config_parity.py
 
-check: parity lint typecheck test  ## Everything CI runs
+docsync:  ## spec/CLAUDE/.cursorrules vs src/constants.py (must exit 0)
+	$(PYTHON) scripts/check_doc_sync.py
+
+check: parity docsync lint typecheck test  ## Everything CI runs
 
 ingest:  ## make ingest DIR=./data/raw PRESET=lite
 	$(PYTHON) -m cli ingest $(DIR) --preset $(PRESET)

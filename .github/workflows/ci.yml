@@ -49,6 +49,9 @@ jobs:
       - name: Preset parity (lite vs full)
         run: python scripts/check_config_parity.py
 
+      - name: Docs/constants sync (spec.md, CLAUDE.md, .cursorrules)
+        run: python scripts/check_doc_sync.py
+
       - name: Lint
         run: ruff check .
 

@@ -74,6 +74,12 @@ def test_post_call_count_within_one_of_the_limit_means_truncation() -> None:
         assert_not_truncated(limit, num_ctx=NUM_CTX)
 
 
+def test_missing_prompt_eval_count_fails_closed() -> None:
+    """No field is not proof of no truncation: an absent count must reject the response."""
+    with pytest.raises(ContextBudgetExceeded, match="no prompt_eval_count"):
+        assert_not_truncated(None, num_ctx=NUM_CTX)
+
+
 def test_admitted_prompt_can_never_look_truncated_afterwards() -> None:
     """The pre-call budget and the post-call boundary must not contradict each other."""
     assert usable_prompt_tokens(NUM_CTX) < ollama_prompt_limit(NUM_CTX) - PROMPT_COUNT_SLACK

@@ -63,6 +63,7 @@ Two install tracks, because the contracts and parity suite deliberately do not n
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install pydantic PyYAML pytest
 python scripts/check_config_parity.py   # must exit 0
+python scripts/check_doc_sync.py        # spec/CLAUDE/.cursorrules vs constants
 pytest -m "not model"                   # CI suite
 ```
 

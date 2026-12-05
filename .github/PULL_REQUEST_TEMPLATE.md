@@ -17,6 +17,7 @@
 - [ ] `ruff check .` passes
 - [ ] `mypy --strict src` passes
 - [ ] `python scripts/check_config_parity.py` exits 0
+- [ ] `python scripts/check_doc_sync.py` exits 0
 - [ ] New behaviour has a test row, named after its `spec.md §19.1` ID where one exists
 - [ ] A threshold change touched all four places: `src/constants.py`, both `config/*.yaml`,
       `spec.md`, `.cursorrules`/`CLAUDE.md`

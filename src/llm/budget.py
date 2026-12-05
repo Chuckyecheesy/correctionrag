@@ -12,7 +12,9 @@ a prompt the engine never saw in full.
 
 ``assert_prompt_fits`` is the pre-call check and ``assert_not_truncated`` is the exact
 post-call one, reading ``prompt_eval_count`` from the response. The estimate is deliberately
-pessimistic (``PROMPT_CHARS_PER_TOKEN``, not chars/4); the count is what makes it airtight.
+pessimistic (``PROMPT_CHARS_PER_TOKEN``, not chars/4); the count is what makes it airtight,
+so a response that omits the count is rejected rather than trusted: a missing field is not
+evidence that nothing was cut.
 
 The count does not have to equal the limit to prove truncation. In the measured case the
 limit was 2,051 and ``prompt_eval_count`` was 2,050: the runner discards a block and then
@@ -65,13 +67,22 @@ def assert_prompt_fits(
 
 
 def assert_not_truncated(
-    prompt_eval_count: int, *, num_ctx: int, num_keep: int = OLLAMA_NUM_KEEP
+    prompt_eval_count: int | None, *, num_ctx: int, num_keep: int = OLLAMA_NUM_KEEP
 ) -> None:
-    """Post-call check: a count at, or one below, the shift limit means input was discarded.
+    """Post-call check: no count, or a count at/one below the shift limit, is a rejection.
 
     The guard's own budget sits far below this boundary (``usable_prompt_tokens`` is about
     3 % of the window), so a prompt the pre-call check admitted can never trip it.
+
+    ``prompt_eval_count=None`` means the response carried no such field. That is the one
+    case where the exact check has no evidence at all: an Ollama build, a proxy or an error
+    path that drops the field would otherwise disable it silently, so absence fails closed.
     """
+    if prompt_eval_count is None:
+        raise ContextBudgetExceeded(
+            "the Ollama response carries no prompt_eval_count, so there is no evidence the "
+            "prompt arrived intact (fail closed, spec.md §3.2)"
+        )
     limit = ollama_prompt_limit(num_ctx, num_keep)
     if prompt_eval_count >= limit - PROMPT_COUNT_SLACK:
         raise ContextBudgetExceeded(

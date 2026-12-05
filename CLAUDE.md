@@ -78,6 +78,7 @@ pytest -m model                              # human-run, both presets, before r
 pytest --benchmark-only                      # gate latency budgets
 ruff check . && mypy --strict src
 python scripts/check_config_parity.py        # must exit 0
+python scripts/check_doc_sync.py             # constants vs spec/CLAUDE/.cursorrules
 ```
 
 `data/qdrant/` and `data/raw/` are git-ignored. Never commit corpus content, model
@@ -159,7 +160,9 @@ data = Schema.model_validate_json(resp.content)   # raises SchemaViolation
 - The guard mirrors that limit: `src/llm/budget.py` raises `ContextBudgetExceeded` unless
   the prompt estimate (3 chars/token) fits `ollama_prompt_limit(num_ctx) - 256`, and
   rejects any response whose `prompt_eval_count` reaches `limit - 1` — the measured case
-  reports 2,050 against a limit of 2,051. Never rely on truncation.
+  reports 2,050 against a limit of 2,051 — and rejects a response with no
+  `prompt_eval_count` at all: a missing field is not evidence that the prompt survived.
+  Never rely on truncation.
 - No retry loop in this layer. `SchemaViolation` becomes one `FailurePacket(origin="SCHEMA")`
   and consumes one graph retry. Hidden retries make the graph budget a fiction.
 
@@ -198,6 +201,7 @@ child_top_k 25         prefetch_k 50         max_parents 4          rrf_k 60
 quote_partial_ratio 98.0   quote_min_chars 24   quote_max_chars 600
 negation_window 200    nli_entailment_min 0.85   nli_contradiction_max 0.05
 max_retries 2          max_confidence_rewrites 1   max_repair_retrievals 1
+max_retrieval_passes 3
 max_claims_per_draft 4 max_claims_per_parent 1    max_llm_calls 18
 parent_tokens 1000     child_tokens 200      child_overlap 40
 ```
@@ -352,7 +356,7 @@ A change is complete only when all of these hold:
 1. `pytest -m "not model"` green; coverage ≥ 90% on `src/verification/` and
    `src/graph/routing.py`.
 2. `ruff check .` and `mypy --strict src` clean.
-3. `python scripts/check_config_parity.py` exits 0.
+3. `python scripts/check_config_parity.py` and `python scripts/check_doc_sync.py` exit 0.
 4. Any threshold or limit you touched is updated in `config/lite.yaml`,
    `config/full.yaml`, `src/constants.py`, `spec.md` and `.cursorrules` — consistently.
 5. Any new failure mode has a `FailurePacket` code, a row in the degradation matrix
