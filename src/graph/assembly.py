@@ -9,6 +9,7 @@ the failure mode this project exists to remove gets reintroduced.
 from __future__ import annotations
 
 from constants import FALLBACK_TEXT
+from graph.routing import blocking_packets
 from models import ExitReason
 from state import RAGState
 
@@ -20,14 +21,17 @@ def abridge(text: str, limit: int = ABRIDGE_CHARS) -> str:
     """Shorten at a word boundary and mark the cut; never reword."""
     if len(text) <= limit:
         return text
-    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:")
-    return f"{cut}…" if cut else text[:limit] + "…"
+    # Reserve the ellipsis inside the limit: appending it afterwards produced limit+1.
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return f"{cut}…" if cut else text[: limit - 1] + "…"
 
 
 def assemble_answer(state: RAGState) -> tuple[str, ExitReason]:
     """Render the verified answer, or the exact fallback when nothing survived."""
     locked = state.locked_claims
-    drafted, failed_count = _attempt_totals(state)
+    drafted = _drafted_total(state)
+    # Only failures still unresolved at assembly count: a repaired retry is not partial.
+    failed_count = len(blocking_packets(state))
     if not locked:
         # A repair-retrieval request that never got better evidence is a retrieval gap,
         # not a wording defeat (spec.md §12.4).
@@ -73,23 +77,18 @@ def assemble_answer(state: RAGState) -> tuple[str, ExitReason]:
     return "\n".join(lines), reason
 
 
-def _attempt_totals(state: RAGState) -> tuple[int, int]:
-    """Claims drafted and rejected across every attempt, from the verify trace.
+def _drafted_total(state: RAGState) -> int:
+    """Claims drafted across every attempt, from the verify trace.
 
     A retry attempt drafts fewer claims than the locked total, so counting only the
-    current draft produced lines like "2 of 1". The trace is the per-attempt record; a
-    state built outside the graph (unit tests) falls back to the current draft.
+    current draft produced lines like "2 of 1". A state built outside the graph (unit
+    tests) falls back to the current draft.
     """
-    drafted = 0
-    failed = 0
-    saw_verify = False
-    for event in state.trace:
-        if event.node != "verify_claims":
-            continue
-        saw_verify = True
-        drafted += int(event.detail.get("claims", 0))
-        failed += int(event.detail.get("failed", 0))
-    if saw_verify:
-        return drafted, failed
-    current = len(state.draft.claims) if state.draft is not None else 0
-    return current, len(state.failure_packets)
+    totals = [
+        int(event.detail.get("claims", 0))
+        for event in state.trace
+        if event.node == "verify_claims"
+    ]
+    if totals:
+        return sum(totals)
+    return len(state.draft.claims) if state.draft is not None else 0

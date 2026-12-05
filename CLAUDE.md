@@ -47,7 +47,7 @@ src/constants.py   protocol constants: lexicons, regexes, non-tunable numbers
 src/config.py      YAML -> AppConfig, fail-fast invariant checks
 src/models.py      ALL data contracts (pydantic v2). Do not define schemas elsewhere.
 src/state.py       RAGState for the LangGraph state machine
-src/prompts/       query_rewriter.md, pei_drafter.md (+ _user, _retry), critic_agent.md (+ _user) (PEP 292)
+src/prompts/       query_rewriter.md (+ _user), pei_drafter.md (+ _user, _retry), critic_agent.md (+ _user) (PEP 292)
 src/llm/           structured.py is the only place that calls Ollama
 src/ingestion/     parse -> sections -> parents -> children -> embed -> index (offline)
 src/retrieval/     RRF fusion, cross-encoder rerank, band classification

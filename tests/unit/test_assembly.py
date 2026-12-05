@@ -153,6 +153,37 @@ def test_totals_span_attempts_so_a_retry_cannot_say_two_of_one() -> None:
     assert reason is ExitReason.PARTIAL_VERIFIED
 
 
+def test_recovered_retry_is_verified_not_partial() -> None:
+    """Attempt 1 locked two claims and lost one; attempt 2 recovered. Nothing is blocked,
+    so the answer is complete and must not claim an exhausted retry budget."""
+    second = AtomicClaim.model_validate(
+        {
+            "claim_id": "c02",
+            "point": "Costs fell in every region.",
+            "evidence": [{"parent_id": P1, "exact_quote": QUOTE}],
+            "interpretation": "Costs declined across the region.",
+        }
+    )
+    state = make_state(
+        locked=[make_claim(), second],
+        packets=[],
+        trace=[
+            TraceEvent(
+                node="verify_claims", action="verify", detail={"claims": 2, "failed": 1}
+            ),
+            TraceEvent(
+                node="verify_claims", action="verify", detail={"claims": 1, "failed": 0}
+            ),
+        ],
+    )
+
+    answer, reason = assemble_answer(state)
+
+    assert reason is ExitReason.VERIFIED
+    assert "- 2 of 3 drafted points survived all three gates." in answer
+    assert "Partial coverage" not in answer
+
+
 def test_zero_locked_claims_return_the_exact_fallback() -> None:
     answer, reason = assemble_answer(make_state(locked=[], packets=[packet()]))
 

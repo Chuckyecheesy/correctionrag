@@ -9,10 +9,11 @@ failure consumes exactly one graph retry as one ``ENVELOPE_UNPARSEABLE`` packet.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from config import AppConfig
-from errors import SchemaViolation
+from constants import FALLBACK_TEXT
+from errors import RetrievalBudgetExceeded, SchemaViolation
 from graph.assembly import assemble_answer
 from graph.claims import claim_fingerprint, dedupe_by_fingerprint
 from graph.draft_validation import parse_draft
@@ -21,15 +22,18 @@ from llm.structured import structured_call
 from models import (
     AtomicClaim,
     CriticVerdict,
+    ExitReason,
     FailurePacket,
     FieldTruncation,
     ParentChunk,
     PEIDraftOutput,
+    QueryRewriteOutput,
     SchemaCode,
     TraceEvent,
     VerificationOutcome,
 )
 from prompts import render
+from retrieval.service import Retriever
 from state import RAGState
 from verification.funnel import run_funnel
 
@@ -207,9 +211,11 @@ def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
         },
     )
     return {
-        "gate_a": {**state.gate_a, **{r.claim_id: r for r in outcome.gate_a}},
-        "gate_b": {**state.gate_b, **{r.claim_id: r for r in outcome.gate_b}},
-        "gate_c": {**state.gate_c, **_verdicts_by_claim(outcome)},
+        # Existing entries win: drafter ids restart at c01 each attempt, and a later
+        # claim sharing an id must not rewrite the Gate A marker of an already-locked one.
+        "gate_a": {**{r.claim_id: r for r in outcome.gate_a}, **state.gate_a},
+        "gate_b": {**{r.claim_id: r for r in outcome.gate_b}, **state.gate_b},
+        "gate_c": {**_verdicts_by_claim(outcome), **state.gate_c},
         "locked_claims": dedupe_by_fingerprint([*state.locked_claims, *outcome.locked]),
         "attempt_locked_count": len(outcome.locked),
         "failure_packets": packets,
@@ -250,3 +256,114 @@ def _verdicts_by_claim(outcome: VerificationOutcome) -> dict[str, CriticVerdict]
             "positional binding would be wrong"
         )
     return dict(zip(passed_ids, outcome.gate_c, strict=True))
+
+
+def retrieve(state: RAGState, cfg: AppConfig, retriever: Retriever) -> dict[str, Any]:
+    """Run one retrieval pass and adopt its band, window and parents (spec.md §9)."""
+    if state.retrieval_passes >= cfg.limits.max_retrieval_passes:
+        raise RetrievalBudgetExceeded(
+            f"retrieval pass {state.retrieval_passes + 1} exceeds "
+            f"max_retrieval_passes={cfg.limits.max_retrieval_passes}"
+        )
+    queries = state.active_queries or [state.query]
+    result = retriever.retrieve(queries)
+    parents = {parent.parent_id: parent for parent in result.parents}
+    event = TraceEvent(
+        node="retrieve",
+        action="retrieve",
+        detail={
+            "pass": state.retrieval_passes + 1,
+            "mode": state.retrieval_mode,
+            "band": result.band,
+            "top_score": result.top_score,
+            "candidates": len(result.candidates),
+            "parents": len(result.selected_parent_ids),
+        },
+    )
+    return {
+        "active_queries": queries,
+        "retrieval_passes": state.retrieval_passes + 1,
+        "top_score": result.top_score,
+        "band": result.band,
+        "candidates": result.candidates,
+        "selected_parent_ids": result.selected_parent_ids,
+        # Keep earlier parents so a locked claim's citation still resolves in assembly.
+        "parents_by_id": {**state.parents_by_id, **parents},
+        "trace": [event],
+    }
+
+
+def rewrite_query(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
+    """Rewrite the active queries once (spec.md §7.2, §13.2).
+
+    The rewriter sees band, score and three truncated child previews — never full parent
+    text, so it cannot write a query containing the answer.
+    """
+    ceiling = cfg.limits.max_confidence_rewrites + cfg.limits.max_repair_retrievals
+    if state.rewrite_count >= ceiling:
+        raise RetrievalBudgetExceeded(f"rewrite budget of {ceiling} exhausted")
+
+    system = render(
+        "query_rewriter",
+        schema=json.dumps(QueryRewriteOutput.model_json_schema(), indent=2),
+    )
+    user = render(
+        "query_rewriter_user",
+        query=state.query,
+        band=state.band,
+        score=f"{state.top_score:.4f}",
+        previews=_previews(state),
+    )
+    output = structured_call(
+        role="rewriter",
+        schema=QueryRewriteOutput,
+        system=system,
+        user=user,
+        cfg=cfg,
+    )
+    mode: Literal["repair", "rewrite"] = (
+        "repair" if state.retrieval_mode == "repair_pending" else "rewrite"
+    )
+    telemetry = state.telemetry.model_copy(
+        update={"llm_calls": state.telemetry.llm_calls + 1}
+    )
+    event = TraceEvent(
+        node="rewrite_query",
+        action="rewrite",
+        detail={
+            "queries": len(output.queries),
+            "strategy": output.strategy,
+            "mode": mode,
+        },
+    )
+    return {
+        "active_queries": output.queries,
+        "rewrite_count": state.rewrite_count + 1,
+        "retrieval_mode": mode,
+        "telemetry": telemetry,
+        "trace": [event],
+    }
+
+
+def safe_fallback(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
+    """The first-pass HARD_LOW exit: no rewrite, no draft, 0 LLM calls."""
+    event = TraceEvent(
+        node="safe_fallback",
+        action="fallback",
+        detail={"top_score": state.top_score, "llm_calls": state.telemetry.llm_calls},
+    )
+    return {
+        "final_answer": FALLBACK_TEXT,
+        "exit_reason": ExitReason.INSUFFICIENT_RETRIEVAL,
+        "trace": [event],
+    }
+
+
+def _previews(state: RAGState) -> str:
+    if not state.candidates:
+        return "(none)"
+    lines = [
+        f"{index}. [child_id={candidate.child_id}] {candidate.text[:300]}"
+        for index, candidate in enumerate(state.candidates[:3], 1)
+    ]
+    return "\n".join(lines)

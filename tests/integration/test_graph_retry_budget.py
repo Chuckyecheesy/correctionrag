@@ -1,8 +1,8 @@
-"""The retry budget is exercised by the compiled graph, not by a hand-rolled loop.
+"""The compiled graph drives retrieval, rewrite, drafting, verification and repair.
 
-G1 (spec.md §19.1): a critic that fails every claim terminates after exactly three drafts
-with ``retry_count == 2`` and one assembly. Only the model transports are faked; the
-graph, the gates, the funnel, routing and assembly are real.
+Only the models and the retriever are faked; gates, funnel, routing, rewrite node and
+assembly are real. G1 (retry budget), R1-R3 (bands/rewrite) and the A/B repair retrieval
+are all asserted here (spec.md §19.1).
 """
 
 from __future__ import annotations
@@ -16,12 +16,13 @@ from config import AppConfig, load_preset
 from constants import FALLBACK_TEXT
 from graph import nodes
 from graph.build import build_graph
-from models import ExitReason, ParentChunk
+from models import ExitReason, ParentChunk, RetrievalResult
 from state import RAGState
 from verification import critic_agent, nli_gate
 from verification.nli_gate import NliOutput
 
 P1 = "p_000000000001"
+P2 = "p_000000000002"
 QUESTION = "What was revenue growth in 2021?"
 QUOTE = "Revenue grew 21% in 2021 across every region."
 PARENT_TEXT = (
@@ -29,6 +30,9 @@ PARENT_TEXT = (
     "Margin improved by 3 points."
 )
 POINT = "Revenue grew 21% in 2021."
+PROFITS_QUOTE = "Profits collapsed across every division."
+PROFITS_TEXT = "Profits collapsed across every division. Profits fell sharply."
+PROFITS_POINT = "Profits collapsed sharply."
 
 
 @pytest.fixture
@@ -36,14 +40,26 @@ def cfg() -> AppConfig:
     return load_preset("lite")
 
 
-class FakeDrafter:
-    def __init__(self, raw: str) -> None:
-        self.raw = raw
+class FakeTransport:
+    """Role-aware stand-in for ``structured_call``."""
+
+    def __init__(self, drafts: list[str], rewrites: list[str] | None = None) -> None:
+        self.drafts = list(drafts)
+        self.rewrites = list(rewrites or [])
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, **kwargs: Any) -> str:
+    def __call__(self, **kwargs: Any) -> Any:
         self.calls.append(kwargs)
-        return self.raw
+        if kwargs["role"] == "rewriter":
+            # Mirrors structured_call: the rewriter path validates against its schema.
+            return kwargs["schema"].model_validate_json(self.rewrites.pop(0))
+        return self.drafts.pop(0) if len(self.drafts) > 1 else self.drafts[0]
+
+    def draft_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if call["role"] == "drafter"]
+
+    def rewrite_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if call["role"] == "rewriter"]
 
 
 class FakeCritic:
@@ -67,8 +83,19 @@ class FakeNli:
         return [NliOutput(0.95, 0.04, 0.01) for _ in pairs]
 
 
+class FakeRetriever:
+    def __init__(self, results: list[RetrievalResult]) -> None:
+        self.results = list(results)
+        self.queries: list[list[str]] = []
+
+    def retrieve(self, queries: list[str]) -> RetrievalResult:
+        self.queries.append(list(queries))
+        return self.results.pop(0) if len(self.results) > 1 else self.results[0]
+
+
 def draft_json(
     *,
+    parent_id: str = P1,
     point: str = POINT,
     quote: str = QUOTE,
     interpretation: str = "Revenue rose across the region last year.",
@@ -79,7 +106,7 @@ def draft_json(
                 {
                     "claim_id": "c01",
                     "point": point,
-                    "evidence": [{"parent_id": P1, "exact_quote": quote}],
+                    "evidence": [{"parent_id": parent_id, "exact_quote": quote}],
                     "interpretation": interpretation,
                 }
             ],
@@ -88,21 +115,37 @@ def draft_json(
     )
 
 
+def rewrite_json(*queries: str) -> str:
+    return json.dumps({"queries": list(queries), "strategy": "synonym_expansion"})
+
+
 def verdict_json(status: str, category: str) -> str:
     return json.dumps(
         {"status": status, "flaw_category": category, "critique": "Named defect."}
     )
 
 
-def make_parent() -> ParentChunk:
+def make_parent(parent_id: str = P1, text: str = PARENT_TEXT) -> ParentChunk:
     return ParentChunk(
-        parent_id=P1,
+        parent_id=parent_id,
         doc_id="d_0123456789ab",
         title="Annual report",
         heading_path=["Results", "Revenue"],
-        text=PARENT_TEXT,
+        text=text,
         token_count=30,
         ordinal=0,
+    )
+
+
+def retrieval(
+    parent: ParentChunk, *, band: str = "HIGH", top_score: float = 0.90
+) -> RetrievalResult:
+    return RetrievalResult(
+        top_score=top_score,
+        candidates=[],
+        selected_parent_ids=[parent.parent_id],
+        parents=[parent],
+        band=band,
     )
 
 
@@ -111,105 +154,242 @@ def run_graph(
     monkeypatch: pytest.MonkeyPatch,
     *,
     critic: str,
-    draft: str | None = None,
-) -> tuple[Any, FakeDrafter, FakeCritic]:
-    drafter = FakeDrafter(draft if draft is not None else draft_json())
+    drafts: list[str],
+    rewrites: list[str] | None = None,
+    results: list[RetrievalResult] | None = None,
+) -> tuple[Any, FakeTransport, FakeCritic, FakeRetriever]:
+    transport = FakeTransport(drafts, rewrites)
     critic_fake = FakeCritic(critic)
-    monkeypatch.setattr(nodes, "structured_call", drafter)
+    retriever = FakeRetriever(results or [retrieval(make_parent())])
+    monkeypatch.setattr(nodes, "structured_call", transport)
     monkeypatch.setattr(critic_agent, "structured_call", critic_fake)
     monkeypatch.setattr(nli_gate, "get_nli", lambda _cfg: FakeNli())
 
-    initial = RAGState(
-        query=QUESTION,
-        band="HIGH",
-        selected_parent_ids=[P1],
-        parents_by_id={P1: make_parent()},
-    )
-    result = build_graph(cfg).invoke(initial.model_dump())
-    return result, drafter, critic_fake
+    initial = RAGState(query=QUESTION)
+    result = build_graph(cfg, retriever=retriever).invoke(initial.model_dump())
+    return result, transport, critic_fake, retriever
 
 
 def field(result: Any, name: str) -> Any:
     return result[name] if isinstance(result, dict) else getattr(result, name)
 
 
+def llm_calls(result: Any) -> int:
+    telemetry = field(result, "telemetry")
+    return telemetry["llm_calls"] if isinstance(telemetry, dict) else telemetry.llm_calls
+
+
+# ------------------------------------------------------------------------------ R1
+
+
+def test_r1_initial_hard_low_short_circuits_with_zero_llm_calls(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, transport, critic, retriever = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("PASS", "NONE"),
+        drafts=[draft_json()],
+        results=[retrieval(make_parent(), band="HARD_LOW", top_score=0.44)],
+    )
+
+    assert field(result, "exit_reason") == ExitReason.INSUFFICIENT_RETRIEVAL
+    assert field(result, "final_answer") == FALLBACK_TEXT
+    assert llm_calls(result) == 0
+    assert transport.calls == []
+    assert critic.calls == []
+    assert len(retriever.queries) == 1
+
+
+# ------------------------------------------------------------------------------ R2
+
+
+def test_r2_mid_band_rewrites_once_then_drafts(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = make_parent()
+    result, transport, _, retriever = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("PASS", "NONE"),
+        drafts=[draft_json()],
+        rewrites=[rewrite_json("revenue growth 2021")],
+        results=[
+            retrieval(parent, band="MID", top_score=0.60),
+            retrieval(parent, band="MID", top_score=0.61),
+        ],
+    )
+
+    assert field(result, "rewrite_count") == 1
+    assert field(result, "retrieval_passes") == 2
+    assert field(result, "retrieval_mode") == "rewrite"
+    assert field(result, "exit_reason") == ExitReason.VERIFIED
+    assert len(transport.rewrite_calls()) == 1
+    assert len(transport.draft_calls()) == 1
+    assert retriever.queries[1] == ["revenue growth 2021"]
+    assert "band: MID" in transport.rewrite_calls()[0]["user"]
+
+
+# ------------------------------------------------------------------------------ R3
+
+
+def test_r3_post_rewrite_below_floor_assembles_without_drafting(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, transport, critic, _ = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("PASS", "NONE"),
+        drafts=[draft_json()],
+        rewrites=[rewrite_json("revenue growth 2021")],
+        results=[
+            retrieval(make_parent(), band="MID", top_score=0.60),
+            retrieval(make_parent(), band="HARD_LOW", top_score=0.40),
+        ],
+    )
+
+    assert field(result, "exit_reason") == ExitReason.INSUFFICIENT_RETRIEVAL
+    assert field(result, "final_answer") == FALLBACK_TEXT
+    assert llm_calls(result) == 1  # the rewrite only
+    assert len(transport.draft_calls()) == 0
+    assert critic.calls == []
+
+
+# ------------------------------------------------------------------------------ G1
+
+
 def test_g1_three_drafts_then_one_assembly(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    result, drafter, critic = run_graph(
-        cfg, monkeypatch, critic=verdict_json("FAIL", "CAUSAL_LEAP")
+    result, transport, critic, _ = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("FAIL", "CAUSAL_LEAP"),
+        drafts=[draft_json()] * 3,
     )
 
     assert field(result, "draft_attempts") == 3
     assert field(result, "retry_count") == cfg.limits.max_retries
     assert field(result, "exit_reason") == ExitReason.VERIFICATION_FAILED
     assert field(result, "final_answer") == FALLBACK_TEXT
-    assert len(drafter.calls) == 3  # exactly three drafts, no hidden fourth
-    assert len(critic.calls) == 3  # one claim per attempt
-    assert field(result, "telemetry").llm_calls == 6  # 3 drafts + 3 critics
+    assert len(transport.draft_calls()) == 3
+    assert len(critic.calls) == 3
+    assert llm_calls(result) == 6
 
 
 def test_a_passing_critic_locks_the_claim_and_assembles_once(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    result, drafter, critic = run_graph(
-        cfg, monkeypatch, critic=verdict_json("PASS", "NONE")
+    result, transport, critic, _ = run_graph(
+        cfg, monkeypatch, critic=verdict_json("PASS", "NONE"), drafts=[draft_json()]
     )
 
     assert field(result, "retry_count") == 0
     assert field(result, "exit_reason") == ExitReason.VERIFIED
     assert [claim.claim_id for claim in field(result, "locked_claims")] == ["c01"]
     assert POINT in field(result, "final_answer")
-    assert len(drafter.calls) == 1
+    assert len(transport.draft_calls()) == 1
     assert len(critic.calls) == 1
-    assert field(result, "telemetry").llm_calls == 2
+    assert llm_calls(result) == 2
+
+
+# --------------------------------------------------------------- repair retrieval
+
+
+def test_a_failure_re_retrieves_and_redrafts_instead_of_assembling_early(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Attempt 1 cannot quote its parent; the repair pass finds a parent that can."""
+    gap_parent = make_parent()
+    found_parent = make_parent(P2, PROFITS_TEXT)
+    result, transport, _, retriever = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("PASS", "NONE"),
+        drafts=[
+            draft_json(
+                point=PROFITS_POINT,
+                quote=PROFITS_QUOTE,
+                interpretation="Profits fell sharply.",
+            ),
+            draft_json(
+                parent_id=P2,
+                point=PROFITS_POINT,
+                quote=PROFITS_QUOTE,
+                interpretation="Profits fell sharply.",
+            ),
+        ],
+        rewrites=[rewrite_json("profits collapsed division")],
+        results=[retrieval(gap_parent), retrieval(found_parent)],
+    )
+
+    assert field(result, "repair_retrievals") == 1
+    assert field(result, "retrieval_passes") == 2
+    assert field(result, "rewrite_count") == 1
+    assert field(result, "retrieval_mode") == "repair"
+    assert field(result, "exit_reason") == ExitReason.VERIFIED
+    assert [claim.parent_id for claim in field(result, "locked_claims")] == [P2]
+    assert len(transport.draft_calls()) == 2
+    assert len(transport.rewrite_calls()) == 1
+    assert retriever.queries[1] == ["profits collapsed division"]
+
+
+def test_repair_retrieval_that_finds_nothing_assembles_partial(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second pass that still cannot help must not loop or crash."""
+    gap = draft_json(
+        point=PROFITS_POINT,
+        quote=PROFITS_QUOTE,
+        interpretation="Profits fell sharply.",
+    )
+    result, transport, _, retriever = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("PASS", "NONE"),
+        drafts=[gap],
+        rewrites=[rewrite_json("profits collapsed division")],
+        results=[retrieval(make_parent()), retrieval(make_parent(P2, PROFITS_TEXT))],
+    )
+
+    assert field(result, "repair_retrievals") == 1
+    # The repair draft still cites the old parent, so it is dropped as unselected and the
+    # remaining attempts exhaust the retry budget instead of looping.
+    assert field(result, "exit_reason") == ExitReason.VERIFICATION_FAILED
+    assert field(result, "final_answer") == FALLBACK_TEXT
+    assert len(transport.draft_calls()) == 3
+    assert len(retriever.queries) == 2
 
 
 def test_graph_records_the_route_and_assembly_in_the_trace(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    result, _, _ = run_graph(cfg, monkeypatch, critic=verdict_json("FAIL", "SCOPE_OVERREACH"))
+    result, _, _, _ = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("FAIL", "SCOPE_OVERREACH"),
+        drafts=[draft_json()] * 3,
+    )
 
     events = field(result, "trace")
     nodes_seen = [event["node"] if isinstance(event, dict) else event.node for event in events]
 
+    assert nodes_seen.count("retrieve") == 1
     assert nodes_seen.count("draft_pei") == 3
     assert nodes_seen.count("verify_claims") == 3
     assert nodes_seen.count("repair_route") == 3
     assert nodes_seen.count("assemble") == 1
 
 
-def test_build_binds_the_config_into_every_node(cfg: AppConfig) -> None:
-    """The compiled graph must run without a second positional config argument."""
-    graph = build_graph(cfg)
+def test_build_wires_retrieval_and_rewrite(cfg: AppConfig) -> None:
+    graph = build_graph(cfg, retriever=FakeRetriever([retrieval(make_parent())]))
 
     assert set(graph.nodes) >= {
+        "retrieve",
+        "rewrite_query",
+        "safe_fallback",
         "draft_pei",
         "verify_claims",
         "repair_route",
         "assemble",
     }
-
-
-def test_evidence_gap_assembles_instead_of_crashing(
-    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An A-packet with an evidence gap routes to a repair retrieval; with none wired, the
-    graph must assemble the verified subset (here: nothing) instead of raising."""
-    result, drafter, critic = run_graph(
-        cfg,
-        monkeypatch,
-        critic=verdict_json("PASS", "NONE"),
-        draft=draft_json(
-            point="Profits collapsed sharply.",
-            quote="Profits collapsed across every division.",
-            interpretation="Profits fell sharply.",
-        ),
-    )
-
-    assert field(result, "repair_retrievals") == 1
-    assert field(result, "retry_count") == 1
-    assert field(result, "exit_reason") == ExitReason.INSUFFICIENT_RETRIEVAL
-    assert field(result, "final_answer") == FALLBACK_TEXT
-    assert len(drafter.calls) == 1
-    assert len(critic.calls) == 0  # never reaches C after the A failure
