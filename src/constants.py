@@ -33,12 +33,23 @@ NEGATION_WINDOW_CHARS = 200
 
 # --- Gate A: quote proof -----------------------------------------------------------
 MIN_QUOTE_CHARS = 24
-MAX_QUOTE_CHARS = 1200
+# 600 + MAX_POINT_CHARS (400) = 1000 characters, which fits the 512-position NLI window at
+# the pessimistic floor of NLI_WINDOW_CHARS_PER_TOKEN (500 + 3 specials = 503). The old
+# 1200 could not fit, and Gate B then scored a premise that had been truncated.
+MAX_QUOTE_CHARS = 600
 QUOTE_PARTIAL_RATIO_MIN = 98.0
 
-# --- Gate B: NLI thresholds --------------------------------------------------------
+# --- Gate B: NLI thresholds and window ---------------------------------------------
 NLI_ENTAILMENT_MIN = 0.85
 NLI_CONTRADICTION_MAX = 0.05
+# Both checkpoints are 512-position models (DeBERTa-v3-large caps at 512, and
+# models.nli.max_length is parity-locked across presets, so it cannot be raised per
+# preset). Premise and hypothesis therefore share one window:
+# [CLS] premise [SEP] hypothesis [SEP].
+NLI_PAIR_SPECIAL_TOKENS = 3
+# Design proof for MAX_QUOTE_CHARS: the largest legal pair must fit at this pessimistic
+# char-per-token floor. Gate B still measures the real tokenizer before the forward pass.
+NLI_WINDOW_CHARS_PER_TOKEN = 2
 
 # --- Retrieval bands and window ----------------------------------------------------
 RERANK_LOW = 0.45
@@ -90,6 +101,18 @@ TRUNCATION_QUALIFIERS: tuple[str, ...] = (
 PARENT_TOKENS = 1000
 CHILD_TOKENS = 200
 CHILD_OVERLAP = 40
+
+# --- Prompt window guard (spec.md §3.2) ---------------------------------------------
+# Ollama does not truncate at num_ctx. Its runner keeps the first num_keep tokens, drops
+# the middle and keeps the tail, at num_ctx - (num_ctx - num_keep) / 2: about half the
+# configured window. The request still returns HTTP 200 with done_reason=stop, so the only
+# observable trace is the WARN line and a prompt_eval_count that stops at that limit.
+OLLAMA_NUM_KEEP = 4
+# Conservative floor. Not chars/4: dense JSON, numbers and non-Latin text sit nearer
+# 2 chars/token, which is exactly how a "safe" prompt used to reach the runner too long.
+PROMPT_CHARS_PER_TOKEN = 3
+# Headroom for the chat template, tokenizer drift and the estimate itself.
+PROMPT_SAFETY_TOKENS = 256
 
 # --- Assembly ----------------------------------------------------------------------
 HEADING_PREFIX = "## Verified answer"

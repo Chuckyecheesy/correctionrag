@@ -79,7 +79,7 @@ gates:
   rerank_low: 0.45            # hard short-circuit floor; 0 LLM calls below this
   rerank_high: 0.75           # confident band
   quote_min_chars: 24
-  quote_max_chars: 1200
+  quote_max_chars: 600          # 600 + 400 point chars must fit the 512-token NLI pair
   quote_partial_ratio: 98.0
   negation_window: 200
   nli_entailment_min: 0.85

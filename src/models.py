@@ -79,7 +79,7 @@ class RetrievalResult(StrictModel):
 
 class Evidence(StrictModel):
     parent_id: str = Field(pattern=r"^p_[0-9a-f]{12}$")
-    exact_quote: str = Field(min_length=24, max_length=1200)
+    exact_quote: str = Field(min_length=24, max_length=600)
 
 
 class AtomicClaim(StrictModel):
@@ -215,7 +215,9 @@ class GateBResult(StrictModel):
     entailment: float = Field(ge=0.0, le=1.0)
     neutral: float = Field(ge=0.0, le=1.0)
     contradiction: float = Field(ge=0.0, le=1.0)
-    code: Literal["PASS", "NLI_NOT_ENTAILED", "NLI_CONTRADICTED"] = "PASS"
+    code: Literal[
+        "PASS", "NLI_NOT_ENTAILED", "NLI_CONTRADICTED", "NLI_INPUT_TOO_LONG"
+    ] = "PASS"
     model_tag: str
 
 

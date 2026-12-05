@@ -150,13 +150,16 @@ data = Schema.model_validate_json(resp.content)   # raises SchemaViolation
   A string `"json"` is not equivalent and must not be substituted.
 - `think=False` is mandatory. Thinking traces consume `num_predict`, break grammar-
   constrained JSON, and can leak reasoning into string fields.
-- `num_ctx=16384` is mandatory. Ollama's default 4096 truncates the **front** of the
-  prompt, which removes the closed-world system rules without any error. This is the
-  highest-severity silent failure in the stack.
+- `num_ctx=16384` is mandatory. Ollama's default is 4096, and even an explicit `num_ctx`
+  truncates above `num_ctx - (num_ctx - num_keep) / 2` — 8,194 of 16,384 tokens — keeping
+  the first few tokens and the tail while dropping the middle. Silent: HTTP 200,
+  `done_reason=stop`. This is the highest-severity silent failure in the stack.
 - `num_predict`: 512 rewriter, 2048 drafter, 768 critic. On CPU this is the difference
   between a 40-second and a 4-minute request.
-- The pre-call guard raises `ContextBudgetExceeded` when `len(prompt)/4 > 0.6 * num_ctx`.
-  Never rely on truncation.
+- The guard mirrors that limit: `src/llm/budget.py` raises `ContextBudgetExceeded` unless
+  the prompt estimate (3 chars/token) fits `ollama_prompt_limit(num_ctx) - 256`, and
+  rejects any response whose `prompt_eval_count` reaches the limit. Never rely on
+  truncation.
 - No retry loop in this layer. `SchemaViolation` becomes one `FailurePacket(origin="SCHEMA")`
   and consumes one graph retry. Hidden retries make the graph budget a fiction.
 
@@ -192,7 +195,7 @@ Hosted APIs are forbidden in the request path. The only permitted endpoints are
 ```
 rerank_low 0.45        rerank_high 0.75      score_window 0.15
 child_top_k 25         prefetch_k 50         max_parents 4          rrf_k 60
-quote_partial_ratio 98.0   quote_min_chars 24   quote_max_chars 1200
+quote_partial_ratio 98.0   quote_min_chars 24   quote_max_chars 600
 negation_window 200    nli_entailment_min 0.85   nli_contradiction_max 0.05
 max_retries 2          max_confidence_rewrites 1   max_repair_retrievals 1
 max_claims_per_draft 4 max_claims_per_parent 1    max_llm_calls 18
@@ -271,7 +274,7 @@ Each prompt carries a load-bearing law. Removing it is a product change:
   rewriter that can read the answer writes queries containing it and destroys the meaning
   of the 0.45 gate.
 - **pei_drafter** — closed-world law, atomicity law, evidence law (verbatim quote, one
-  parent per claim, 24–1200 chars), number law (copy the source's numeric form, never
+  parent per claim, 24–600 chars), number law (copy the source's numeric form, never
   compute), interpretation law (preserve modality/negation/exception, no new atoms).
 - **critic_agent** — default verdict FAIL, full flaw-category taxonomy, `PASS` must carry
   `NONE`, critique ≤ 300 chars naming the defective phrase and the qualifying chunk text.

@@ -174,8 +174,23 @@ Rationale for each:
 - `num_predict` per task — 512 for the rewriter, 2048 for the drafter, 768 for the critic.
   On CPU this is the difference between a 40 s and a 4 min request.
 
-A `ContextBudgetExceeded` guard runs before every call: if
-`len(prompt) / 4 > 0.6 * num_ctx`, raise rather than let Ollama truncate.
+**The prompt guard is not `0.6 * num_ctx`.** Ollama's runner truncates a prompt that
+exceeds `num_ctx - max((num_ctx - num_keep) // 2, 1)` — 8,194 tokens for a 16,384 window,
+not 16,384 — by keeping the first `num_keep` tokens and the tail, and it answers HTTP 200
+with `done_reason=stop` while doing it. `src/llm/budget.py` mirrors that formula
+(`ollama_prompt_limit`, `OLLAMA_NUM_KEEP = 4`), estimates prompt tokens pessimistically
+(`PROMPT_CHARS_PER_TOKEN = 3`, not chars/4), and raises `ContextBudgetExceeded` unless the
+estimate plus `PROMPT_SAFETY_TOKENS` fits under the limit:
+
+```python
+budget = ollama_prompt_limit(num_ctx) - PROMPT_SAFETY_TOKENS         # 7,938 for 16,384
+assert_prompt_fits(prompt, num_ctx=num_ctx)                         # pre-call, estimate
+assert_not_truncated(response.prompt_eval_count, num_ctx=num_ctx)    # post-call, exact
+```
+
+The post-call check is the exact one: a `prompt_eval_count` that reaches the shift limit
+means the middle of the prompt was discarded, and the response is rejected rather than
+believed. An estimate can be wrong; a count cannot.
 
 ### 3.3 Model lifecycle
 
@@ -394,7 +409,7 @@ class RetrievalResult(StrictModel):
 
 class Evidence(StrictModel):
     parent_id: str = Field(pattern=r"^p_[0-9a-f]{12}$")
-    exact_quote: str = Field(min_length=24, max_length=1200)
+    exact_quote: str = Field(min_length=24, max_length=600)
 
 
 class AtomicClaim(StrictModel):
@@ -709,7 +724,7 @@ gates:
   rerank_low: 0.45
   rerank_high: 0.75
   quote_min_chars: 24
-  quote_max_chars: 1200
+  quote_max_chars: 600
   quote_partial_ratio: 98.0
   negation_window: 200
   nli_entailment_min: 0.85
@@ -897,7 +912,7 @@ EVIDENCE LAW
 - `exact_quote` must be copied character-for-character from the parent chunk named by
   `parent_id`. Copy the punctuation, the casing, the digits and the units. Do not fix
   typos. Do not join distant sentences with "...". Do not paraphrase.
-- Every quote must be between 24 and 1200 characters and must contain a complete clause.
+- Every quote must be between 24 and 600 characters and must contain a complete clause.
 - Quote the smallest contiguous span that fully supports the point. Do not quote a whole
   paragraph to be safe; a wide quote invites context blindness.
 - All evidence entries of one claim must come from the SAME parent_id. If a fact needs two
@@ -1416,7 +1431,7 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
 
 Steps, in this exact order:
 
-**A1 — Quote length.** `len(normalize(quote))` must be in `[24, 1200]`. Outside:
+**A1 — Quote length.** `len(normalize(quote))` must be in `[24, 600]`. Outside:
 `QUOTE_TOO_SHORT` / `QUOTE_TOO_LONG`, fail, `evidence_missing=True` for too-short (a
 longer span probably exists), `False` for too-long (the drafter must narrow).
 
@@ -1532,8 +1547,10 @@ class NliClassifier:
 
     @torch.inference_mode()
     def score_batch(self, pairs: list[tuple[str, str]]) -> list[NliOutput]:
+        # truncation=False: the caller enforces the window exactly, so a mismatch must
+        # raise instead of silently dropping premise tokens.
         enc = self.tok([p for p, _ in pairs], [h for _, h in pairs],
-                       truncation=True, max_length=self.max_length,
+                       truncation=False, max_length=self.max_length,
                        padding=True, return_tensors="pt").to(self.device)
         probs = self.model(**enc).logits.softmax(dim=-1).float().cpu()
         return [self._unpack(row) for row in probs]
@@ -1544,18 +1561,23 @@ Scoring rule, per claim:
 ```
 premise    = " ".join(e.exact_quote for e in claim.evidence)   # same parent, by A3
 hypothesis = claim.point
+window     = tok_len(premise) + tok_len(hypothesis) + NLI_PAIR_SPECIAL_TOKENS
+
+window > cfg.models.nli.max_length -> FAIL, NLI_INPUT_TOO_LONG   (before the forward pass)
 PASS iff entailment >= 0.85 AND contradiction < 0.05
 ```
 
-Failure codes: `NLI_CONTRADICTED` if `contradiction >= 0.05` (checked first — a claim can
-be both low-entailment and high-contradiction, and contradiction is the more severe
-signal), else `NLI_NOT_ENTAILED`.
+Failure codes: `NLI_INPUT_TOO_LONG` if the encoded pair exceeds `max_length` (checked
+before the model is called — an over-long pair is unverifiable, not unentailed),
+`NLI_CONTRADICTED` if `contradiction >= 0.05` (checked next — a claim can be both
+low-entailment and high-contradiction, and contradiction is the more severe signal), else
+`NLI_NOT_ENTAILED`. All three are repairable: the drafter can quote a narrower span.
 
 Implementation notes that matter:
 
 - **Hypothesis is the point only.** Not the interpretation. The interpretation is checked
-  by Gate C, which can read the whole chunk; sending it to a 512-token NLI model with a
-  long premise would truncate the premise and produce a meaningless score.
+  by Gate C, which can read the whole chunk; sending it to a 512-token NLI model would
+  spend window the premise needs and push the pair over `max_length`.
 - **Label resolution by substring.** `tasksource/ModernBERT-base-nli` and
   `MoritzLaurer/DeBERTa-v3-large-…` do not share an index order, and future revisions may
   reorder `id2label`. Reading `config.id2label` and matching case-insensitively on
@@ -1563,9 +1585,16 @@ Implementation notes that matter:
   raises at load time (L11).
 - **Batching.** Score all A-passing claims in one `score_batch` call. Batch size from
   config; on CPU the batch dominates the ~120 ms figure, on GPU it is ~30 ms.
-- **Truncation is silent.** `max_length=512` truncates the premise from the right. Gate
-  A's 1200-character quote cap keeps quotes near 300 tokens, which leaves room. Do not
-  raise the cap without raising `max_length` and re-measuring.
+- **The pair shares one window.** `max_length=512` covers premise *and* hypothesis plus
+  `NLI_PAIR_SPECIAL_TOKENS = 3`. `MAX_QUOTE_CHARS = 600` plus `MAX_POINT_CHARS = 400` is
+  1,000 characters, which fits at the pessimistic `NLI_WINDOW_CHARS_PER_TOKEN = 2` floor
+  (500 + 3 = 503); `verification.nli_window.worst_case_pair_tokens()` and
+  `tests/unit/test_nli_window.py` keep that arithmetic true. The 1200 cap did not fit —
+  1,600 characters is ~800 tokens — and the premise was cut silently. The lock is the
+  tokenizer, not the character cap: `pair_fits_window` measures the encoded pair and an
+  over-window pair fails `NLI_INPUT_TOO_LONG` before any forward pass, so a truncated
+  premise can never be scored as if it entailed the claim. `truncation=False` turns a
+  future drift into an exception rather than a silent cut.
 
 ### 11.4 Gate C — `critic_agent.py`
 
@@ -2110,6 +2139,8 @@ deleted or weakened to make a change pass.
 | **P2** | Model family collision | `drafter.family == critic.family` | `ModelFamilyCollision` at build |
 | **P3** | Reranker double-sigmoid guard | logits `[-11,-2,0,2,11]` | monotone, `p(2.0) > 0.85`, none exactly 0.5 except at 0 |
 | **P8** | Reranker activation is applied once | constructor kwargs + `predict()` | `activation_fn=Identity`; `sigmoid_once` matches `1/(1+e^-x)`; two applications leave `rerank_high` unreachable |
+| **P9** | NLI pair fits the 512-position window | 600-char quote + 400-char point | 503 tokens at the 2-chars/token floor; an over-window pair fails `NLI_INPUT_TOO_LONG` with no forward pass |
+| **P10** | Prompt guard mirrors the shift limit | `num_ctx=16384`, prompt at the budget | 7,938-token budget; one token over raises; `prompt_eval_count` at 8,194 raises |
 | **D1** | One over-length point, siblings sound | point 460 chars + 3 valid claims | siblings verified; point truncated at a boundary; `truncations` records it; **`retry_count` unchanged**, no extra LLM call |
 | **D2** | Over-length tail drops a qualifier | 430-char point whose tail contains "except" | claim dropped `FIELD_OVERLENGTH_QUALIFIER`, repairable packet; siblings unaffected |
 | **D3** | Over-length with no sentence boundary | 430-char point, no terminator | `FIELD_OVERLENGTH_FRAGMENT`, repairable, no truncation attempted |
@@ -2215,7 +2246,7 @@ Bounds legitimately appear in two places, and the two must agree:
 
 | Field | `src/models.py` (validation) | `src/constants.py` (pre-validation repair) |
 |---|---|---|
-| `Evidence.exact_quote` | `min_length=24`, `max_length=1200` | `MIN_QUOTE_CHARS`, `MAX_QUOTE_CHARS` |
+| `Evidence.exact_quote` | `min_length=24`, `max_length=600` | `MIN_QUOTE_CHARS`, `MAX_QUOTE_CHARS` |
 | `AtomicClaim.point` | `min_length=12`, `max_length=400` | `MIN_POINT_CHARS`, `MAX_POINT_CHARS` |
 | `AtomicClaim.interpretation` | `min_length=8`, `max_length=320` | `MIN_INTERPRETATION_CHARS`, `MAX_INTERPRETATION_CHARS` |
 
@@ -2343,7 +2374,7 @@ regeneration.
 ### 21.4 Verification gates A and B, and the assembly contract
 
 **Gate A (`GateAResult`, deterministic, < 5 ms, no model).** `Evidence.exact_quote` must be
-between `MIN_QUOTE_CHARS = 24` and `MAX_QUOTE_CHARS = 1200` and must appear in the cited
+between `MIN_QUOTE_CHARS = 24` and `MAX_QUOTE_CHARS = 600` and must appear in the cited
 parent either exactly or at `partial_ratio >= QUOTE_PARTIAL_RATIO_MIN = 98.0`; anything
 below is `QUOTE_NOT_FOUND`. Numbers, dates, units and named entities are compared as atoms
 under exact `Decimal`/entity parity — `FACT_PARITY_MISMATCH` — so "12%" cannot be verified
@@ -2353,7 +2384,12 @@ claim by itself. Gate A is where the closed world is enforced structurally: an u
 has no way through.
 
 **Gate B (`GateBResult`, local NLI).** Premise is the verified quote, hypothesis is the
-claim's `point`. `P(entailment) >= NLI_ENTAILMENT_MIN = 0.85` **and**
+claim's `point`, and the two share one 512-position window. The pair must fit before the
+model runs: premise tokens + hypothesis tokens + `NLI_PAIR_SPECIAL_TOKENS = 3`, or the claim
+fails `NLI_INPUT_TOO_LONG` without a forward pass. `MAX_QUOTE_CHARS = 600` plus
+`MAX_POINT_CHARS = 400` is 503 tokens at the pessimistic `NLI_WINDOW_CHARS_PER_TOKEN = 2`,
+so the caps fit with margin and `truncation=False` makes drift an error. Then
+`P(entailment) >= NLI_ENTAILMENT_MIN = 0.85` **and**
 `P(contradiction) < NLI_CONTRADICTION_MAX = 0.05`, failing as `NLI_NOT_ENTAILED` or
 `NLI_CONTRADICTED`. An unknown label mapping raises `ModelLabelError` — it never defaults to
 PASS (L11). Gate B is the only place a probability is allowed to decide anything.
@@ -2392,7 +2428,7 @@ error — a noisy premise produces `NLI_NOT_ENTAILED` exactly like a bad paraphr
 |---|---|---|---|---|---|
 | 1 | Retrieval | `INSUFFICIENT_RETRIEVAL` on queries the corpus answers; strong secondary parents missing from `RetrievalResult.parents` | `rerank_low`, `rerank_high`, `score_window` | Widen the window or lower the floor | `rerank_low < rerank_high` is schema-enforced; one move per measurement |
 | 2 | Gate A quote bounds | Short atomic facts (table cells, spec lines) fail `QUOTE_TOO_SHORT` | `quote_min_chars` | `24 → 12–16` | Only for corpora of genuinely short facts; `>= 8` per schema |
-| 2 | Gate A quote bounds | `QUOTE_TOO_LONG` absent, yet long paragraph quotes dilute Gate B scores | `quote_max_chars` | `1200 → 500–600` | Never shorten below the parent's own sentence span; `<= 8192` |
+| 2 | Gate A quote bounds | `QUOTE_TOO_LONG` absent, yet long paragraph quotes dilute Gate B scores | `quote_max_chars` | `600 → 500` | 600 is already the window-fit ceiling (§11.3); never shorten below the parent's own sentence span |
 | 3 | Gate B NLI | Faithful paraphrases fail `NLI_NOT_ENTAILED` while quotes are proven | `nli_entailment_min` | `0.85 → 0.72–0.78` | Lower this **before** touching contradiction |
 | 3 | Gate B NLI | `NLI_CONTRADICTED` is rare and correct | `nli_contradiction_max` | `0.05` — leave tight | Loosening this admits qualifier and negation inversions, the exact class Gate C exists to catch |
 
@@ -2403,7 +2439,7 @@ error — a noisy premise produces `NLI_NOT_ENTAILED` exactly like a bad paraphr
    problem is upstream of every gate and no gate threshold will fix it.
 2. **Gate A quote bounds second** (`quote_min_chars`, `quote_max_chars`). Lower
    `quote_min_chars` (`24 → 12–16`) only when short atomic facts fail length checks; lower
-   `quote_max_chars` (`1200 → 500–600`) when broad paragraph quotes pass Gate A
+   `quote_max_chars` (`600 → 500`) when broad paragraph quotes pass Gate A
    (`QUOTE_TOO_LONG` absent) but dilute Gate B NLI scores. Both remain inside their schema
    bounds, and both are parity-checked, so a calibration here lands in both presets.
 3. **Gate B last** (`nli_entailment_min`, `nli_contradiction_max`). If faithful paraphrases
@@ -2434,7 +2470,7 @@ NEGATION_TERMS = (
 )
 NEGATION_WINDOW_CHARS = 200
 MIN_QUOTE_CHARS = 24
-MAX_QUOTE_CHARS = 1200
+MAX_QUOTE_CHARS = 600      # 600 + 400 point chars fits 512 positions at 2 chars/token
 QUOTE_PARTIAL_RATIO_MIN = 98.0
 
 # Draft-parse limits (spec §10.2.1)
@@ -2452,6 +2488,8 @@ TRUNCATION_QUALIFIERS = (
 
 NLI_ENTAILMENT_MIN = 0.85
 NLI_CONTRADICTION_MAX = 0.05
+NLI_PAIR_SPECIAL_TOKENS = 3        # [CLS] premise [SEP] hypothesis [SEP]
+NLI_WINDOW_CHARS_PER_TOKEN = 2     # design proof for MAX_QUOTE_CHARS; Gate B measures
 
 RERANK_LOW = 0.45
 RERANK_HIGH = 0.75
@@ -2468,6 +2506,11 @@ MAX_RETRIEVAL_PASSES = 3
 MAX_CLAIMS_PER_DRAFT = 4
 MAX_CLAIMS_PER_PARENT = 1
 MAX_LLM_CALLS = 18
+
+# Prompt window guard (spec §3.2)
+OLLAMA_NUM_KEEP = 4
+PROMPT_CHARS_PER_TOKEN = 3         # conservative floor; chars/4 was the bug
+PROMPT_SAFETY_TOKENS = 256         # chat template + tokenizer drift + estimate error
 
 PARENT_TOKENS = 1000
 CHILD_TOKENS = 200
