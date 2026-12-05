@@ -265,7 +265,9 @@ def build_retriever(cfg: AppConfig) -> HybridRetriever:
                 f"collection {collection!r} is missing; run pei-rag ingest"
             )
     reranker = build_reranker(
-        cfg.models.reranker.tag, max_length=cfg.models.reranker.max_length
+        cfg.models.reranker.tag,
+        max_length=cfg.models.reranker.max_length,
+        device=cfg.runtime.device,
     )
     return HybridRetriever(
         cfg,

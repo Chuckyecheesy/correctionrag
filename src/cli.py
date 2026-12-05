@@ -11,7 +11,10 @@ and keeping it stdlib means the CLI imports cleanly without the optional runtime
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import time
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -21,6 +24,7 @@ from ingestion.chunker import BgeTokenCounter
 from ingestion.embedding import FastEmbedSparseEncoder, OllamaDenseEncoder
 from ingestion.indexer import QdrantIndexer
 from ingestion.pipeline import ingest_directory
+from state import RAGState
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -37,11 +41,19 @@ def _parser() -> argparse.ArgumentParser:
     ingest.add_argument(
         "--yes", action="store_true", help="confirm the destructive --wipe"
     )
+    ask = subcommands.add_parser("ask", help="answer a question from the indexed corpus")
+    ask.add_argument("query", help="question to answer")
+    ask.add_argument("--preset", default="lite", choices=("lite", "full"))
+    ask.add_argument(
+        "--json", action="store_true", help="print the full RAGTrace state as JSON"
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "ask":
+        return _ask(args.query, args.preset, as_json=bool(args.json))
     if args.command != "ingest":  # pragma: no cover - argparse enforces the choices
         _parser().error(f"unknown command {args.command!r}")
         return 2
@@ -68,6 +80,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"ingested {stats.documents} document(s): "
         f"{stats.parents} parents, {stats.children} children"
     )
+    return 0
+
+
+def _ask(query: str, preset: str, *, as_json: bool) -> int:
+    """Run one question through retrieval, drafting, verification and assembly."""
+    from graph.build import build_graph
+    from retrieval.hybrid import build_retriever
+
+    try:
+        cfg = load_preset(preset)
+        graph = build_graph(cfg, build_retriever(cfg))
+        initial = RAGState(
+            query=query,
+            query_id=uuid.uuid4().hex,
+            request_started_ms=time.time() * 1000.0,
+        )
+        result = graph.invoke(initial.model_dump())
+    except PeiRagError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    state = result if isinstance(result, dict) else result.model_dump()
+    if as_json:
+        print(json.dumps(state, indent=2, default=str))
+    else:
+        print(state.get("final_answer") or "")
     return 0
 
 

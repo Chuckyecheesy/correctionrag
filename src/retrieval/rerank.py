@@ -20,8 +20,12 @@ from collections.abc import Sequence
 from typing import Any
 
 
-def build_reranker(tag: str, max_length: int) -> Any:
-    """Construct the cross-encoder with identity activation.
+def build_reranker(tag: str, max_length: int, device: str = "cpu") -> Any:
+    """Construct the cross-encoder with identity activation on the configured device.
+
+    ``device`` is explicit: sentence-transformers otherwise chooses the accelerator it
+    finds (MPS on Apple silicon), which ignores ``runtime.device`` and has crashed inside
+    torch's MPS linear on this stack. The runtime preset decides where inference runs.
 
     The imports are lazy so this module stays importable in the contract suite, where
     neither torch nor sentence-transformers is installed. The return type is the library's
@@ -29,7 +33,12 @@ def build_reranker(tag: str, max_length: int) -> Any:
     """
     torch = importlib.import_module("torch")
     cross_encoder = importlib.import_module("sentence_transformers").CrossEncoder
-    return cross_encoder(tag, max_length=max_length, activation_fn=torch.nn.Identity())
+    return cross_encoder(
+        tag,
+        max_length=max_length,
+        activation_fn=torch.nn.Identity(),
+        device=device,
+    )
 
 
 def sigmoid_once(logits: Sequence[float]) -> list[float]:
