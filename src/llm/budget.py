@@ -13,6 +13,12 @@ a prompt the engine never saw in full.
 ``assert_prompt_fits`` is the pre-call check and ``assert_not_truncated`` is the exact
 post-call one, reading ``prompt_eval_count`` from the response. The estimate is deliberately
 pessimistic (``PROMPT_CHARS_PER_TOKEN``, not chars/4); the count is what makes it airtight.
+
+The count does not have to equal the limit to prove truncation. In the measured case the
+limit was 2,051 and ``prompt_eval_count`` was 2,050: the runner discards a block and then
+counts what it kept, so it can land one token short of the limit. Equality would have
+missed exactly the requests the check exists for, so anything within ``PROMPT_COUNT_SLACK``
+of the limit is treated as truncated.
 """
 
 from __future__ import annotations
@@ -21,6 +27,9 @@ import math
 
 from constants import OLLAMA_NUM_KEEP, PROMPT_CHARS_PER_TOKEN, PROMPT_SAFETY_TOKENS
 from errors import ContextBudgetExceeded
+
+#: How far below the shift limit a ``prompt_eval_count`` still counts as truncated.
+PROMPT_COUNT_SLACK = 1
 
 
 def ollama_prompt_limit(num_ctx: int, num_keep: int = OLLAMA_NUM_KEEP) -> int:
@@ -58,10 +67,15 @@ def assert_prompt_fits(
 def assert_not_truncated(
     prompt_eval_count: int, *, num_ctx: int, num_keep: int = OLLAMA_NUM_KEEP
 ) -> None:
-    """Post-call check: a prompt_eval_count at the shift limit means input was discarded."""
+    """Post-call check: a count at, or one below, the shift limit means input was discarded.
+
+    The guard's own budget sits far below this boundary (``usable_prompt_tokens`` is about
+    3 % of the window), so a prompt the pre-call check admitted can never trip it.
+    """
     limit = ollama_prompt_limit(num_ctx, num_keep)
-    if prompt_eval_count >= limit:
+    if prompt_eval_count >= limit - PROMPT_COUNT_SLACK:
         raise ContextBudgetExceeded(
-            f"prompt_eval_count={prompt_eval_count} reached Ollama's shift limit {limit}: "
-            "the middle of the prompt was discarded before inference"
+            f"prompt_eval_count={prompt_eval_count} is within {PROMPT_COUNT_SLACK} of "
+            f"Ollama's shift limit {limit}: the middle of the prompt was discarded before "
+            "inference"
         )

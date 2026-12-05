@@ -85,7 +85,10 @@ class Evidence(StrictModel):
 class AtomicClaim(StrictModel):
     claim_id: str = Field(pattern=r"^c[0-9]{2}$")
     point: str = Field(min_length=12, max_length=400)
-    evidence: Annotated[list[Evidence], Field(min_length=1, max_length=2)]
+    # Exactly one contiguous span (MAX_EVIDENCE_PER_CLAIM): one claim is one assertion
+    # proved by one quote, and Gate B encodes that quote plus the point into a single
+    # 512-position window (spec.md §11.3). Two quotes need two claims, not a wider premise.
+    evidence: Annotated[list[Evidence], Field(min_length=1, max_length=1)]
     interpretation: str = Field(min_length=8, max_length=320)
 
     @model_validator(mode="after")
@@ -100,7 +103,7 @@ class AtomicClaim(StrictModel):
 
     @property
     def quote(self) -> str:
-        return " ".join(e.exact_quote for e in self.evidence)
+        return self.evidence[0].exact_quote
 
 
 class PEIDraftOutput(StrictModel):

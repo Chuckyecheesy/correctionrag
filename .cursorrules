@@ -65,8 +65,10 @@ keep_alive  = "30m"
 options     = {temperature: 0.0, seed: 42, num_ctx: 16384, num_predict: <per role>}
 ```
 
-- `num_ctx=16384` is **never** omitted. Ollama's 4096 default truncates the *front* of the
-  prompt, which deletes the closed-world system rules.
+- `num_ctx=16384` is **never** omitted. Ollama's 4096 default — and any explicit `num_ctx`
+  above `num_ctx - (num_ctx - num_keep) / 2`, which is 8,194 of 16,384 — truncates the
+  prompt, keeping the first few tokens and the tail; that deletes the closed-world system
+  rules. `src/llm/budget.py` and the `prompt_eval_count` check enforce it.
 - `format=` takes the pydantic schema, not a string like `"json"`.
 - `num_predict`: 512 rewriter, 2048 drafter, 768 critic.
 - No retry loop inside the LLM layer. A `ValidationError` becomes one `FailurePacket`
@@ -82,7 +84,8 @@ options     = {temperature: 0.0, seed: 42, num_ctx: 16384, num_predict: <per rol
 - No `Any`, no bare `dict`, no `Field(None)` where a required value is meant. `RAGState`
   must stay JSON-serialisable for `MemorySaver`.
 - Validators enforce cross-field truth, not just types: `PASS` ⇒ `flaw_category=NONE`;
-  `FAIL` ⇒ a specific category; one `parent_id` per claim; 1–3 distinct rewritten queries.
+  `FAIL` ⇒ a specific category; exactly one evidence entry per claim; 1–3 distinct
+  rewritten queries.
 - No `Any`, no bare `dict`, no `Field(None)` where a required value is meant. The single
   documented exception is `RawDraftOutput.claims` (`list[Any]`): it is the stage-1
   envelope, it never enters `RAGState`, and its looseness is exactly what stops one
@@ -105,7 +108,7 @@ max_parents                 4
 rrf_k                       60
 quote_partial_ratio         98.0
 quote_min_chars             24
-quote_max_chars             1200
+quote_max_chars             600
 negation_window             200
 nli_entailment_min          0.85
 nli_contradiction_max       0.05

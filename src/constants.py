@@ -37,6 +37,10 @@ MIN_QUOTE_CHARS = 24
 # the pessimistic floor of NLI_WINDOW_CHARS_PER_TOKEN (500 + 3 specials = 503). The old
 # 1200 could not fit, and Gate B then scored a premise that had been truncated.
 MAX_QUOTE_CHARS = 600
+# One claim is one atomic assertion proved by one contiguous span. The bound is part of the
+# Gate B window proof, not a style choice: two 600-char quotes plus a 400-char point is
+# ~800 tokens and cannot fit a 512-position model (§11.3).
+MAX_EVIDENCE_PER_CLAIM = 1
 QUOTE_PARTIAL_RATIO_MIN = 98.0
 
 # --- Gate B: NLI thresholds and window ---------------------------------------------

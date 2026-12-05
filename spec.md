@@ -188,9 +188,12 @@ assert_prompt_fits(prompt, num_ctx=num_ctx)                         # pre-call, 
 assert_not_truncated(response.prompt_eval_count, num_ctx=num_ctx)    # post-call, exact
 ```
 
-The post-call check is the exact one: a `prompt_eval_count` that reaches the shift limit
-means the middle of the prompt was discarded, and the response is rejected rather than
-believed. An estimate can be wrong; a count cannot.
+The post-call check is the exact one, and it fires at `limit - 1`, not at the limit: in the
+measured case the limit was 2,051 and `prompt_eval_count` was 2,050, because the runner
+discards a block and then counts what it kept. A count within `PROMPT_COUNT_SLACK` of the
+limit means the middle of the prompt was discarded, and the response is rejected rather than
+believed. An estimate can be wrong; a count does not have to *equal* the limit to prove that
+truncation happened.
 
 ### 3.3 Model lifecycle
 
@@ -415,7 +418,7 @@ class Evidence(StrictModel):
 class AtomicClaim(StrictModel):
     claim_id: str = Field(pattern=r"^c[0-9]{2}$")
     point: str = Field(min_length=12, max_length=400)
-    evidence: Annotated[list[Evidence], Field(min_length=1, max_length=2)]
+    evidence: Annotated[list[Evidence], Field(min_length=1, max_length=1)]  # MAX_EVIDENCE_PER_CLAIM
     interpretation: str = Field(min_length=8, max_length=320)
 
     @model_validator(mode="after")
@@ -430,7 +433,7 @@ class AtomicClaim(StrictModel):
 
     @property
     def quote(self) -> str:
-        return " ".join(e.exact_quote for e in self.evidence)
+        return self.evidence[0].exact_quote
 
 
 class PEIDraftOutput(StrictModel):
@@ -915,8 +918,9 @@ EVIDENCE LAW
 - Every quote must be between 24 and 600 characters and must contain a complete clause.
 - Quote the smallest contiguous span that fully supports the point. Do not quote a whole
   paragraph to be safe; a wide quote invites context blindness.
-- All evidence entries of one claim must come from the SAME parent_id. If a fact needs two
-  documents, emit two claims.
+- Exactly one quote per claim. Two spans, or two documents, are two claims: Gate B encodes
+  the quote and the point together into one 512-token window (§11.3), and a second quote
+  would push the pair out of it.
 
 NUMBER LAW
 - Every number, percentage, year, currency amount, count and unit in `point` or
@@ -1452,9 +1456,10 @@ else:
 counts against the `EXACT` fidelity metric (§18.3). A NONE failure is
 `evidence_missing=True`.
 
-**A3 — Evidence coherence.** All `evidence[].parent_id` equal (already schema-enforced),
-and equal to `parent.parent_id`. Mismatch: `EVIDENCE_PARENT_MISMATCH`,
-`evidence_missing=True`.
+**A3 — Evidence coherence.** The single `evidence[0].parent_id` equals `parent.parent_id`.
+Mismatch: `EVIDENCE_PARENT_MISMATCH`, `evidence_missing=True`. The schema admits exactly one
+quote (`MAX_EVIDENCE_PER_CLAIM = 1`), so A3 guards the *selected* parent rather than a
+cross-entry disagreement that can no longer be expressed.
 
 **A4 — Fact parity.** Extract atoms from `point + " " + interpretation` and from
 `parent.text`; every claim atom must have a value-equal counterpart in the parent.
@@ -1559,7 +1564,7 @@ class NliClassifier:
 Scoring rule, per claim:
 
 ```
-premise    = " ".join(e.exact_quote for e in claim.evidence)   # same parent, by A3
+premise    = claim.evidence[0].exact_quote            # exactly one quote, schema-bounded
 hypothesis = claim.point
 window     = tok_len(premise) + tok_len(hypothesis) + NLI_PAIR_SPECIAL_TOKENS
 
@@ -1588,7 +1593,9 @@ Implementation notes that matter:
 - **The pair shares one window.** `max_length=512` covers premise *and* hypothesis plus
   `NLI_PAIR_SPECIAL_TOKENS = 3`. `MAX_QUOTE_CHARS = 600` plus `MAX_POINT_CHARS = 400` is
   1,000 characters, which fits at the pessimistic `NLI_WINDOW_CHARS_PER_TOKEN = 2` floor
-  (500 + 3 = 503); `verification.nli_window.worst_case_pair_tokens()` and
+  (500 + 3 = 503). That is the worst case only because the schema admits one quote
+  (`MAX_EVIDENCE_PER_CLAIM = 1`): `worst_case_pair_tokens(2)` is 804, so the cardinality
+  bound is as load-bearing as the character cap. `verification.nli_window` and
   `tests/unit/test_nli_window.py` keep that arithmetic true. The 1200 cap did not fit —
   1,600 characters is ~800 tokens — and the premise was cut silently. The lock is the
   tokenizer, not the character cap: `pair_fits_window` measures the encoded pair and an
@@ -2106,7 +2113,7 @@ deleted or weakened to make a change pass.
 | **A10** | Fraction vs percentage | point "0.12", parent "12%" | `FACT_PARITY_MISMATCH` (fail-closed by design) |
 | **A11** | Dropped "except" modifier | quote "all cohorts except the control group improved" | `negation_flag=True` with `negation_hits=["except"]`; A passes (flag only) |
 | **A12** | Benign "however" far away | quote with "however" 210 chars before | `negation_flag=False` (window respected) |
-| **A13** | Cross-parent evidence | two evidence entries, different parent ids | schema `ValidationError` at parse; emulated draft -> `EVIDENCE_PARENT_MISMATCH` |
+| **A13** | Evidence cites the wrong parent | one quote whose `parent_id` is not the retrieved parent (a second entry is already a schema `ValidationError`) | `EVIDENCE_PARENT_MISMATCH`, `evidence_missing=True` |
 | **A14** | Claim cites unselected parent | `parent_id` not in selected set | `EVIDENCE_PARENT_MISMATCH` |
 | **B1** | Entailed paraphrase | premise/hypothesis gold pair | `passed`, `entailment >= 0.85` |
 | **B2** | Neutral (quote does not address point) | unrelated-but-topical pair | `NLI_NOT_ENTAILED` |
@@ -2139,8 +2146,8 @@ deleted or weakened to make a change pass.
 | **P2** | Model family collision | `drafter.family == critic.family` | `ModelFamilyCollision` at build |
 | **P3** | Reranker double-sigmoid guard | logits `[-11,-2,0,2,11]` | monotone, `p(2.0) > 0.85`, none exactly 0.5 except at 0 |
 | **P8** | Reranker activation is applied once | constructor kwargs + `predict()` | `activation_fn=Identity`; `sigmoid_once` matches `1/(1+e^-x)`; two applications leave `rerank_high` unreachable |
-| **P9** | NLI pair fits the 512-position window | 600-char quote + 400-char point | 503 tokens at the 2-chars/token floor; an over-window pair fails `NLI_INPUT_TOO_LONG` with no forward pass |
-| **P10** | Prompt guard mirrors the shift limit | `num_ctx=16384`, prompt at the budget | 7,938-token budget; one token over raises; `prompt_eval_count` at 8,194 raises |
+| **P9** | NLI pair fits the 512-position window | 600-char quote + 400-char point; a hypothetical second quote | 503 tokens at the 2-chars/token floor; `worst_case_pair_tokens(2)` is 804 and the schema rejects the second entry; an over-window pair fails `NLI_INPUT_TOO_LONG` with no forward pass |
+| **P10** | Prompt guard mirrors the shift limit | `num_ctx=16384`, prompt at the budget | 7,938-token budget; one token over raises; `prompt_eval_count` at `limit - 1` (8,193) raises |
 | **D1** | One over-length point, siblings sound | point 460 chars + 3 valid claims | siblings verified; point truncated at a boundary; `truncations` records it; **`retry_count` unchanged**, no extra LLM call |
 | **D2** | Over-length tail drops a qualifier | 430-char point whose tail contains "except" | claim dropped `FIELD_OVERLENGTH_QUALIFIER`, repairable packet; siblings unaffected |
 | **D3** | Over-length with no sentence boundary | 430-char point, no terminator | `FIELD_OVERLENGTH_FRAGMENT`, repairable, no truncation attempted |
@@ -2247,6 +2254,7 @@ Bounds legitimately appear in two places, and the two must agree:
 | Field | `src/models.py` (validation) | `src/constants.py` (pre-validation repair) |
 |---|---|---|
 | `Evidence.exact_quote` | `min_length=24`, `max_length=600` | `MIN_QUOTE_CHARS`, `MAX_QUOTE_CHARS` |
+| `AtomicClaim.evidence` | `min_length=1`, `max_length=1` | `MAX_EVIDENCE_PER_CLAIM` |
 | `AtomicClaim.point` | `min_length=12`, `max_length=400` | `MIN_POINT_CHARS`, `MAX_POINT_CHARS` |
 | `AtomicClaim.interpretation` | `min_length=8`, `max_length=320` | `MIN_INTERPRETATION_CHARS`, `MAX_INTERPRETATION_CHARS` |
 
@@ -2388,7 +2396,9 @@ claim's `point`, and the two share one 512-position window. The pair must fit be
 model runs: premise tokens + hypothesis tokens + `NLI_PAIR_SPECIAL_TOKENS = 3`, or the claim
 fails `NLI_INPUT_TOO_LONG` without a forward pass. `MAX_QUOTE_CHARS = 600` plus
 `MAX_POINT_CHARS = 400` is 503 tokens at the pessimistic `NLI_WINDOW_CHARS_PER_TOKEN = 2`,
-so the caps fit with margin and `truncation=False` makes drift an error. Then
+and the schema admits one quote (`MAX_EVIDENCE_PER_CLAIM = 1`), so 503 is the worst case
+rather than the best case — a second 600-char quote would make it 804. The caps fit with
+margin and `truncation=False` makes drift an error. Then
 `P(entailment) >= NLI_ENTAILMENT_MIN = 0.85` **and**
 `P(contradiction) < NLI_CONTRADICTION_MAX = 0.05`, failing as `NLI_NOT_ENTAILED` or
 `NLI_CONTRADICTED`. An unknown label mapping raises `ModelLabelError` — it never defaults to
@@ -2471,6 +2481,7 @@ NEGATION_TERMS = (
 NEGATION_WINDOW_CHARS = 200
 MIN_QUOTE_CHARS = 24
 MAX_QUOTE_CHARS = 600      # 600 + 400 point chars fits 512 positions at 2 chars/token
+MAX_EVIDENCE_PER_CLAIM = 1 # two quotes (804 tokens) cannot fit, so one quote per claim
 QUOTE_PARTIAL_RATIO_MIN = 98.0
 
 # Draft-parse limits (spec §10.2.1)

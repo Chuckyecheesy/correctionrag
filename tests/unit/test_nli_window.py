@@ -10,6 +10,7 @@ import pytest
 
 import constants as C
 from config import load_preset
+from models import AtomicClaim
 from verification.nli_window import pair_fits_window, worst_case_pair_tokens
 
 
@@ -27,6 +28,17 @@ def test_the_old_quote_cap_could_not_have_fitted() -> None:
         + C.NLI_PAIR_SPECIAL_TOKENS
     )
     assert old_pair_tokens > 512
+
+
+def test_a_second_quote_could_not_fit_the_window() -> None:
+    """The one-quote bound is load-bearing: 2 x 600 + 400 chars is 804 tokens."""
+    assert worst_case_pair_tokens(2) > load_preset("lite").models.nli.max_length
+
+
+def test_schema_admits_exactly_the_sized_number_of_quotes() -> None:
+    """Sizing assumes one premise quote, so the schema must not allow a second."""
+    prop = AtomicClaim.model_json_schema()["properties"]["evidence"]
+    assert (prop["minItems"], prop["maxItems"]) == (1, C.MAX_EVIDENCE_PER_CLAIM)
 
 
 def test_the_shipped_cap_leaves_headroom() -> None:

@@ -103,6 +103,25 @@ def test_quote_bounds_reject_one_past_the_edge(length: int) -> None:
         Evidence.model_validate({"parent_id": PARENT_ID, "exact_quote": "q" * length})
 
 
+def test_evidence_cardinality_matches_the_constant() -> None:
+    """One quote per claim is a bound like any other: the schema and constants must agree."""
+    prop = AtomicClaim.model_json_schema()["properties"]["evidence"]
+    assert (prop["minItems"], prop["maxItems"]) == (1, C.MAX_EVIDENCE_PER_CLAIM)
+
+
+def test_a_second_quote_is_rejected() -> None:
+    """The second entry is what would overflow the 512-position NLI pair (§11.3)."""
+    with pytest.raises(ValidationError):
+        AtomicClaim.model_validate(
+            _claim(
+                evidence=[
+                    {"parent_id": PARENT_ID, "exact_quote": "q" * C.MIN_QUOTE_CHARS},
+                    {"parent_id": PARENT_ID, "exact_quote": "q" * C.MIN_QUOTE_CHARS},
+                ]
+            )
+        )
+
+
 def test_claim_bounds_accept_the_edges() -> None:
     """Exactly at both limits must pass, or the repair path and the validator disagree
     about which side of the boundary is legal."""

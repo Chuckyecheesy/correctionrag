@@ -158,8 +158,8 @@ data = Schema.model_validate_json(resp.content)   # raises SchemaViolation
   between a 40-second and a 4-minute request.
 - The guard mirrors that limit: `src/llm/budget.py` raises `ContextBudgetExceeded` unless
   the prompt estimate (3 chars/token) fits `ollama_prompt_limit(num_ctx) - 256`, and
-  rejects any response whose `prompt_eval_count` reaches the limit. Never rely on
-  truncation.
+  rejects any response whose `prompt_eval_count` reaches `limit - 1` — the measured case
+  reports 2,050 against a limit of 2,051. Never rely on truncation.
 - No retry loop in this layer. `SchemaViolation` becomes one `FailurePacket(origin="SCHEMA")`
   and consumes one graph retry. Hidden retries make the graph budget a fiction.
 
@@ -174,8 +174,8 @@ Hosted APIs are forbidden in the request path. The only permitted endpoints are
   the single source for both the prompt's schema block and `format=`.
 - Validators enforce cross-field truth, not decoration:
   - `CriticVerdict`: `PASS` ⇒ `flaw_category==NONE`; `FAIL` ⇒ any other category.
-  - `AtomicClaim`: 1–2 evidence entries, all from one `parent_id`; point 12–400 chars;
-    interpretation 8–320 chars.
+  - `AtomicClaim`: exactly one evidence entry (`MAX_EVIDENCE_PER_CLAIM = 1`, so Gate B
+    sizes one quote plus the point); point 12–400 chars; interpretation 8–320 chars.
   - `QueryRewriteOutput`: 1–3 distinct single-line queries, ≤ 200 chars each.
 - Length limits are enforced by **normalisation before validation**, not by rejecting the
   claim: `parse_draft` truncates or refuses per §10.2.1, so `AtomicClaim.model_validate`
