@@ -40,6 +40,7 @@ class RAGState(BaseModel):
 
     # retrieval
     active_queries: list[str] = Field(default_factory=list)
+    key_terms: list[str] = Field(default_factory=list)
     retrieval_mode: Literal["initial", "rewrite", "repair_pending", "repair"] = "initial"
     retrieval_passes: int = 0
     rewrite_count: int = 0

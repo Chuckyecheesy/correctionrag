@@ -73,7 +73,7 @@ pei-rag = "cli:main"
 package-dir = { "" = "src" }
 # Top-level modules. Extend as state.py / cli.py land; subpackages (graph, retrieval,
 # verification, ingestion, llm, prompts) are picked up by packages.find below.
-py-modules = ["constants", "config", "models", "errors", "state"]
+py-modules = ["constants", "config", "models", "errors", "state", "cli"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -111,7 +111,7 @@ plugins = ["pydantic.mypy"]
 # so the checker cannot read their stubs. They are imported lazily; the transports that
 # use them stay untyped rather than forcing a multi-gigabyte install on every check.
 [[tool.mypy.overrides]]
-module = ["yaml.*", "torch.*", "transformers.*"]
+module = ["yaml.*", "torch.*", "transformers.*", "fastembed.*", "pypdf.*", "docx.*"]
 ignore_missing_imports = true
 
 [tool.coverage.run]

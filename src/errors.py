@@ -24,6 +24,11 @@ class ModelFamilyCollision(ConfigError):
     """Drafter and critic share a model family (law L4)."""
 
 
+class IngestionError(PeiRagError):
+    """A source file could not be parsed, or ingestion was asked to drop data without
+    the explicit confirmation flag (spec.md §8.3)."""
+
+
 class IndexNotReady(PeiRagError):
     """The Qdrant collections are missing or empty."""
 

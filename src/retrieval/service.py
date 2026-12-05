@@ -16,6 +16,12 @@ from models import RetrievalResult
 
 
 class Retriever(Protocol):
-    """One retrieval pass over the active queries."""
+    """One retrieval pass over the active queries.
 
-    def retrieve(self, queries: list[str]) -> RetrievalResult: ...
+    ``key_terms`` are the rewriter's lexical terms. They are appended to the sparse query
+    only; dense and cross-encoder scoring keep the natural-language queries (spec.md §9.1).
+    """
+
+    def retrieve(
+        self, queries: list[str], key_terms: list[str] | None = None
+    ) -> RetrievalResult: ...

@@ -287,7 +287,7 @@ def retrieve(state: RAGState, cfg: AppConfig, retriever: Retriever) -> dict[str,
             f"max_retrieval_passes={cfg.limits.max_retrieval_passes}"
         )
     queries = state.active_queries or [state.query]
-    result = retriever.retrieve(queries)
+    result = retriever.retrieve(queries, state.key_terms)
     parents = {parent.parent_id: parent for parent in result.parents}
     event = TraceEvent(
         node="retrieve",
@@ -353,12 +353,14 @@ def rewrite_query(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
         action="rewrite",
         detail={
             "queries": len(output.queries),
+            "key_terms": len(output.key_terms),
             "strategy": output.strategy,
             "mode": mode,
         },
     )
     return {
         "active_queries": output.queries,
+        "key_terms": output.key_terms,
         "rewrite_count": state.rewrite_count + 1,
         "retrieval_mode": mode,
         "telemetry": telemetry,

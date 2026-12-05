@@ -87,9 +87,13 @@ class FakeRetriever:
     def __init__(self, results: list[RetrievalResult]) -> None:
         self.results = list(results)
         self.queries: list[list[str]] = []
+        self.key_terms: list[list[str]] = []
 
-    def retrieve(self, queries: list[str]) -> RetrievalResult:
+    def retrieve(
+        self, queries: list[str], key_terms: list[str] | None = None
+    ) -> RetrievalResult:
         self.queries.append(list(queries))
+        self.key_terms.append(list(key_terms or []))
         return self.results.pop(0) if len(self.results) > 1 else self.results[0]
 
 
@@ -116,7 +120,13 @@ def draft_json(
 
 
 def rewrite_json(*queries: str) -> str:
-    return json.dumps({"queries": list(queries), "strategy": "synonym_expansion"})
+    return json.dumps(
+        {
+            "queries": list(queries),
+            "strategy": "synonym_expansion",
+            "key_terms": ["revenue growth"],
+        }
+    )
 
 
 def verdict_json(status: str, category: str) -> str:
@@ -227,6 +237,7 @@ def test_r2_mid_band_rewrites_once_then_drafts(
     assert len(transport.rewrite_calls()) == 1
     assert len(transport.draft_calls()) == 1
     assert retriever.queries[1] == ["revenue growth 2021"]
+    assert retriever.key_terms[1] == ["revenue growth"]
     assert "band: MID" in transport.rewrite_calls()[0]["user"]
 
 
