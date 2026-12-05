@@ -44,6 +44,7 @@ jobs:
             "PyYAML>=6.0,<7" \
             "langchain-core>=0.3,<0.4" \
             "langchain-ollama>=0.3,<0.4" \
+            "langgraph>=0.2.60,<0.3" \
             "qdrant-client>=1.16,<2" \
             "rapidfuzz>=3.9,<4" \
             "pytest>=8.0,<10" \

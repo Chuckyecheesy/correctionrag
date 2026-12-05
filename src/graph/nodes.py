@@ -13,20 +13,25 @@ from typing import Any
 
 from config import AppConfig
 from errors import SchemaViolation
-from graph.claims import claim_fingerprint
+from graph.assembly import assemble_answer
+from graph.claims import claim_fingerprint, dedupe_by_fingerprint
 from graph.draft_validation import parse_draft
+from graph.routing import repair_update
 from llm.structured import structured_call
 from models import (
     AtomicClaim,
+    CriticVerdict,
     FailurePacket,
     FieldTruncation,
     ParentChunk,
     PEIDraftOutput,
     SchemaCode,
     TraceEvent,
+    VerificationOutcome,
 )
 from prompts import render
 from state import RAGState
+from verification.funnel import run_funnel
 
 
 def draft_pei(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
@@ -174,3 +179,74 @@ def _result(
         "telemetry": telemetry,
         "trace": [event],
     }
+
+
+def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
+    """Run the funnel over this attempt and fold its outcome into the state (spec.md §12.1).
+
+    Verification packets are appended to the draft's own SCHEMA packets: the funnel never
+    saw the claims the parser dropped, and losing those packets would make a malformed
+    claim look like a clean attempt.
+    """
+    claims = state.draft.claims if state.draft is not None else []
+    outcome = run_funnel(claims, state.parents_by_id, state.query, cfg)
+    packets = [*state.failure_packets, *outcome.packets]
+    telemetry = state.telemetry.model_copy(
+        update={"llm_calls": state.telemetry.llm_calls + len(outcome.gate_c)}
+    )
+    event = TraceEvent(
+        node="verify_claims",
+        action="verify",
+        detail={
+            "claims": len(claims),
+            "passed_a": outcome.claims_passed_a,
+            "passed_b": outcome.claims_passed_b,
+            "locked": len(outcome.locked),
+            "failed": len(outcome.failed),
+            "packets": len(packets),
+        },
+    )
+    return {
+        "gate_a": {**state.gate_a, **{r.claim_id: r for r in outcome.gate_a}},
+        "gate_b": {**state.gate_b, **{r.claim_id: r for r in outcome.gate_b}},
+        "gate_c": {**state.gate_c, **_verdicts_by_claim(outcome)},
+        "locked_claims": dedupe_by_fingerprint([*state.locked_claims, *outcome.locked]),
+        "attempt_locked_count": len(outcome.locked),
+        "failure_packets": packets,
+        "telemetry": telemetry,
+        "trace": [event],
+    }
+
+
+def repair_route(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
+    """Apply the pure repair plan: spend the counters, persist next_action (spec.md §12.2)."""
+    update = repair_update(state, cfg)
+    retry_after = update.get("retry_count", state.retry_count)
+    event = TraceEvent(
+        node="repair_route",
+        action="route",
+        detail={"next_action": update["next_action"], "retry_count": retry_after},
+    )
+    return {**update, "trace": [event]}
+
+
+def assemble(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
+    """Render the deterministic answer; no model call (spec.md §12.3)."""
+    answer, reason = assemble_answer(state)
+    event = TraceEvent(
+        node="assemble",
+        action="assemble",
+        detail={"claims": len(state.locked_claims), "exit_reason": reason.value},
+    )
+    return {"final_answer": answer, "exit_reason": reason, "trace": [event]}
+
+
+def _verdicts_by_claim(outcome: VerificationOutcome) -> dict[str, CriticVerdict]:
+    """Bind C verdicts to ids: the outcome stores them as a bare, B-order list."""
+    passed_ids = [result.claim_id for result in outcome.gate_b if result.passed]
+    if len(passed_ids) != len(outcome.gate_c):
+        raise ValueError(
+            f"{len(passed_ids)} B-passing claims but {len(outcome.gate_c)} C verdicts; "
+            "positional binding would be wrong"
+        )
+    return dict(zip(passed_ids, outcome.gate_c, strict=True))

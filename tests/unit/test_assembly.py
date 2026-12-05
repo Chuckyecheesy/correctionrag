@@ -1,0 +1,189 @@
+"""Assembly is deterministic and quotes only verified claims (spec.md §12.3)."""
+
+from __future__ import annotations
+
+from constants import FALLBACK_TEXT
+from graph.assembly import abridge, assemble_answer
+from models import (
+    AtomicClaim,
+    ExitReason,
+    FailurePacket,
+    GateAResult,
+    ParentChunk,
+    PEIDraftOutput,
+    TraceEvent,
+)
+from state import RAGState
+
+P1 = "p_000000000001"
+QUOTE = "Revenue grew 21% in 2021 across every region."
+POINT = "Revenue grew 21% in 2021."
+INTERPRETATION = "Revenue rose across the region last year."
+
+
+def make_claim(quote: str = QUOTE) -> AtomicClaim:
+    return AtomicClaim.model_validate(
+        {
+            "claim_id": "c01",
+            "point": POINT,
+            "evidence": [{"parent_id": P1, "exact_quote": quote}],
+            "interpretation": INTERPRETATION,
+        }
+    )
+
+
+def make_parent() -> ParentChunk:
+    return ParentChunk(
+        parent_id=P1,
+        doc_id="d_0123456789ab",
+        title="Annual report",
+        heading_path=["Results", "Revenue"],
+        text=QUOTE,
+        token_count=20,
+        ordinal=0,
+    )
+
+
+def make_gate_a(quote_match: str = "EXACT") -> GateAResult:
+    return GateAResult(
+        claim_id="c01",
+        passed=True,
+        quote_match=quote_match,
+        partial_ratio=100.0 if quote_match == "EXACT" else 99.0,
+    )
+
+
+def packet() -> FailurePacket:
+    return FailurePacket(
+        claim_id="c02",
+        origin="C",
+        code="CAUSAL_LEAP",
+        detail="It implies causation.",
+        repair_hint="Weaken the claim.",
+    )
+
+
+def make_state(
+    *,
+    locked: list[AtomicClaim] | None = None,
+    gate_a: dict[str, GateAResult] | None = None,
+    packets: list[FailurePacket] | None = None,
+    aspects: list[str] | None = None,
+    band: str = "HIGH",
+    trace: list[TraceEvent] | None = None,
+) -> RAGState:
+    claim = make_claim()
+    return RAGState.model_validate(
+        {
+            "query": "What was revenue growth?",
+            "band": band,
+            "parents_by_id": {P1: make_parent()},
+            "draft": PEIDraftOutput(claims=[claim]),
+            "locked_claims": [claim] if locked is None else locked,
+            "gate_a": gate_a if gate_a is not None else {"c01": make_gate_a()},
+            "failure_packets": packets or [],
+            "unanswerable_aspects": aspects or [],
+            "trace": trace or [],
+        }
+    )
+
+
+def test_verified_answer_has_no_intro_and_cites_the_parent() -> None:
+    answer, reason = assemble_answer(make_state())
+
+    assert reason is ExitReason.VERIFIED
+    assert answer.startswith("## Verified answer\n\n")
+    assert f"1. {POINT} {INTERPRETATION} [{P1}]" in answer
+    assert f"> {QUOTE}  (note 1)" in answer
+    assert "(≈ paraphrase)" not in answer
+    assert "- 1 of 1 drafted points survived all three gates." in answer
+    assert f"- [{P1}] Annual report" in answer
+
+
+def test_fuzzy_quote_is_marked_as_a_paraphrase() -> None:
+    answer, _ = assemble_answer(make_state(gate_a={"c01": make_gate_a("FUZZY")}))
+
+    assert "(≈ paraphrase)  (note 1)" in answer
+
+
+def test_partial_coverage_disclaimer_appears_with_a_rejection() -> None:
+    answer, reason = assemble_answer(make_state(packets=[packet()]))
+
+    assert reason is ExitReason.PARTIAL_VERIFIED
+    assert "**Partial coverage:**" in answer
+    assert "1 point(s) failed verification" in answer
+
+
+def test_unanswerable_aspects_are_listed_after_the_claims() -> None:
+    answer, _ = assemble_answer(make_state(aspects=["Pricing", "Headcount"]))
+
+    assert "### Not covered by the sources" in answer
+    assert "- Pricing" in answer
+    assert "- Headcount" in answer
+
+
+def test_totals_span_attempts_so_a_retry_cannot_say_two_of_one() -> None:
+    """Attempt 1 locked two claims; attempt 2 drafted one more and failed it."""
+    second = AtomicClaim.model_validate(
+        {
+            "claim_id": "c02",
+            "point": "Costs fell in every region.",
+            "evidence": [{"parent_id": P1, "exact_quote": QUOTE}],
+            "interpretation": "Costs declined across the region.",
+        }
+    )
+    state = make_state(
+        locked=[make_claim(), second],
+        packets=[packet()],
+        trace=[
+            TraceEvent(
+                node="verify_claims", action="verify", detail={"claims": 2, "failed": 0}
+            ),
+            TraceEvent(
+                node="verify_claims", action="verify", detail={"claims": 1, "failed": 1}
+            ),
+        ],
+    )
+
+    answer, reason = assemble_answer(state)
+
+    assert "- 2 of 3 drafted points survived all three gates." in answer
+    assert "1 point(s) failed verification" in answer
+    assert "2 of 1" not in answer
+    assert reason is ExitReason.PARTIAL_VERIFIED
+
+
+def test_zero_locked_claims_return_the_exact_fallback() -> None:
+    answer, reason = assemble_answer(make_state(locked=[], packets=[packet()]))
+
+    assert answer == FALLBACK_TEXT
+    assert reason is ExitReason.VERIFICATION_FAILED
+
+
+def test_zero_locked_after_a_hard_low_pass_is_insufficient_retrieval() -> None:
+    answer, reason = assemble_answer(make_state(locked=[], band="HARD_LOW"))
+
+    assert answer == FALLBACK_TEXT
+    assert reason is ExitReason.INSUFFICIENT_RETRIEVAL
+
+
+def test_abridge_cuts_at_a_word_boundary_without_rewriting() -> None:
+    text = " ".join(["evidence"] * 40)
+
+    shortened = abridge(text, 40)
+
+    assert shortened.endswith("…")
+    assert len(shortened) <= 41
+    assert shortened[:-1] == " ".join(["evidence"] * 4)
+    assert abridge("short quote", 40) == "short quote"
+
+
+def test_long_quote_is_abridged_in_the_answer() -> None:
+    long_quote = " ".join(["Revenue grew 21% across the region."] * 8)
+    state = make_state(locked=[make_claim(long_quote)], gate_a={})
+
+    answer, _ = assemble_answer(state)
+
+    assert "…" in answer
+    assert long_quote not in answer
+    assert " (≈ paraphrase)" in answer  # no Gate A result means it cannot claim EXACT
