@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from config import AppConfig
 from errors import IndexNotReady, RetrievalError
@@ -23,7 +23,7 @@ from ingestion.qdrant import qdrant_models
 from ingestion.records import Sparse
 from models import ParentChunk, RetrievalResult, ScoredChild
 from retrieval.fusion import qdrant_rrf_k
-from retrieval.rerank import build_reranker, sigmoid_once
+from retrieval.rerank import get_reranker, sigmoid_once
 
 
 class Reranker(Protocol):
@@ -82,13 +82,31 @@ class HybridRetriever:
         client: Any,
         dense: DenseEncoder,
         sparse: SparseEncoder,
-        reranker: Reranker,
+        reranker: Reranker | None = None,
     ) -> None:
         self._cfg = cfg
         self._client = client
         self._dense = dense
         self._sparse = sparse
         self._reranker = reranker
+
+    def _ensure_reranker(self) -> Reranker:
+        """The injected scorer, or the cached cross-encoder (re)loaded for this pass.
+
+        Not held as an attribute on the production path: the request path releases the
+        cross-encoder before every draft, and a repair retrieval has to get it back.
+        """
+        if self._reranker is not None:
+            return self._reranker
+        return cast(
+            Reranker,
+            get_reranker(
+                self._cfg.models.reranker.tag,
+                self._cfg.models.reranker.max_length,
+                self._cfg.runtime.device,
+                self._cfg.runtime.dtype,
+            ),
+        )
 
     def _query_points(self, dense: list[float], sparse: Sparse) -> list[Any]:
         models = qdrant_models()
@@ -162,7 +180,7 @@ class HybridRetriever:
     ) -> list[ScoredChild]:
         pairs = [(query, row.text) for row in rows for query in queries]
         batch_size = self._cfg.models.reranker.batch_size
-        logits = list(self._reranker.predict(pairs, batch_size=batch_size))
+        logits = list(self._ensure_reranker().predict(pairs, batch_size=batch_size))
         if len(logits) != len(pairs):
             raise RetrievalError("reranker returned a mismatched batch")
         probabilities = sigmoid_once(logits)
@@ -264,15 +282,13 @@ def build_retriever(cfg: AppConfig) -> HybridRetriever:
             raise IndexNotReady(
                 f"collection {collection!r} is missing; run pei-rag ingest"
             )
-    reranker = build_reranker(
-        cfg.models.reranker.tag,
-        max_length=cfg.models.reranker.max_length,
-        device=cfg.runtime.device,
-    )
+    # No warm load here: the cross-encoder is built on the first rerank, after the query
+    # embeddings, so it is never resident while the Ollama embedder is. The retriever does
+    # not hold the object either — ``release_reranker`` drops it before drafting and the
+    # next pass reloads it from the shared cache (spec.md §3.3).
     return HybridRetriever(
         cfg,
         client=client,
         dense=OllamaDenseEncoder(cfg),
         sparse=FastEmbedSparseEncoder(cfg),
-        reranker=reranker,
     )

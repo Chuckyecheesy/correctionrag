@@ -42,7 +42,7 @@ passed.
 ## 2. Repository map
 
 ```
-config/            lite.yaml (CPU, 16 GB) and full.yaml (GPU, 24 GB+) — same keys
+config/            lite.yaml (CPU, 8 GB) and full.yaml (GPU, 24 GB+) — same keys
 src/constants.py   protocol constants: lexicons, regexes, non-tunable numbers
 src/config.py      YAML -> AppConfig, fail-fast invariant checks
 src/models.py      ALL data contracts (pydantic v2). Do not define schemas elsewhere.
@@ -165,6 +165,12 @@ data = Schema.model_validate_json(resp.content)   # raises ValidationError (crit
   Never rely on truncation.
 - No retry loop in this layer. `SchemaViolation` becomes one `FailurePacket(origin="SCHEMA")`
   and consumes one graph retry. Hidden retries make the graph budget a fiction.
+
+- **No torch model is resident while the drafter generates.** `graph.build.release_torch_models`
+  clears the reranker and NLI caches before every draft; Gate B reloads the NLI afterwards,
+  and a rewrite keeps the reranker because the next retrieval needs it. Both come back from
+  process-wide caches, so the cost is a cold start. On an 8 GB host this is the difference
+  between a slow answer and swap (`spec.md §3.3`).
 
 Hosted APIs are forbidden in the request path. The only permitted endpoints are
 `http://127.0.0.1:11434` and, at first-run download only, Hugging Face.

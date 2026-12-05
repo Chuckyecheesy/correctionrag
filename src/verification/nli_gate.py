@@ -19,6 +19,7 @@ classifier is constructed, so the contract suite (and CI) runs without them.
 
 from __future__ import annotations
 
+import gc
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -120,6 +121,18 @@ def _load_nli(preset: str) -> NliClassifier:
     cfg = load_preset(preset)
     nli = cfg.models.nli
     return NliClassifier(nli.tag, cfg.runtime.device, cfg.runtime.dtype, nli.max_length)
+
+
+def release_nli() -> None:
+    """Drop the cached classifier; the next Gate B run reloads it.
+
+    Gate B is the only phase that needs it, and the critic that follows is the other 8B
+    model. Keeping ~0.6 GB of torch resident while it generates is wasted RAM on the 8 GB
+    CPU preset, so the funnel releases the classifier once its batch is scored
+    (spec.md §3.3). A reload costs one cold start, not a second copy.
+    """
+    _load_nli.cache_clear()
+    gc.collect()
 
 
 def score_claims(claims: list[AtomicClaim], cfg: AppConfig) -> list[GateBResult]:

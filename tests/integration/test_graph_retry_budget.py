@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+import graph.build as graph_build
 from config import AppConfig, load_preset
 from constants import FALLBACK_TEXT
 from graph import nodes
@@ -390,6 +391,41 @@ def test_graph_records_the_route_and_assembly_in_the_trace(
     assert nodes_seen.count("verify_claims") == 3
     assert nodes_seen.count("repair_route") == 3
     assert nodes_seen.count("assemble") == 1
+
+
+def test_torch_models_are_released_before_every_draft_and_no_rewrite(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the first draft nor a retry may start with the reranker and NLI resident;
+    the rewrite must not release the reranker the next retrieval needs back."""
+    transport = FakeTransport([draft_json()] * 3, [rewrite_json("revenue growth 2021")])
+    retriever = FakeRetriever(
+        [
+            retrieval(make_parent(), band="MID", top_score=0.60),
+            retrieval(make_parent(), band="HIGH", top_score=0.90),
+        ]
+    )
+    released_at: list[int] = []
+    monkeypatch.setattr(nodes, "structured_call", transport)
+    monkeypatch.setattr(
+        critic_agent,
+        "structured_call",
+        FakeCritic(verdict_json("FAIL", "CAUSAL_LEAP")),
+    )
+    monkeypatch.setattr(nli_gate, "get_nli", lambda _cfg: FakeNli())
+    monkeypatch.setattr(
+        graph_build,
+        "release_torch_models",
+        lambda: released_at.append(len(transport.calls)),
+    )
+
+    result = build_graph(cfg, retriever=retriever).invoke(
+        RAGState(query=QUESTION).model_dump()
+    )
+
+    # The rewrite is call 1; releases happen only after it, once before each of 3 drafts.
+    assert released_at == [1, 2, 3]
+    assert field(result, "draft_attempts") == 3
 
 
 def test_build_wires_retrieval_and_rewrite(cfg: AppConfig) -> None:

@@ -97,10 +97,10 @@ review. Only device, dtype, threads, timeouts, model tags and `num_predict` may 
 
 | | `lite` | `full` |
 |---|---|---|
-| Target hardware | CPU, 16 GB RAM | GPU, 24 GB+ VRAM |
-| Drafter | `qwen3:8b` | `gemma4:26b-a4b-it-q4_K_M` |
-| Critic (different family) | `granite4.2:8b` | `qwen3.6:35b-a3b` |
-| Reranker | `BAAI/bge-reranker-v2-m3` (sigmoid) | same |
+| Target hardware | CPU, 8 GB RAM | GPU, 24 GB+ VRAM |
+| Drafter | `qwen3:1.7b` | `gemma4:26b-a4b-it-q4_K_M` |
+| Critic (different family) | `granite3.3:2b` | `qwen3.6:35b-a3b` |
+| Reranker | `BAAI/bge-reranker-v2-m3` (sigmoid, bf16) | `BAAI/bge-reranker-v2-m3` |
 | NLI | `tasksource/ModernBERT-base-nli` | `MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli` |
 | Feel | minutes per answer | seconds per answer |
 

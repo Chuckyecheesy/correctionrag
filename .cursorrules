@@ -29,7 +29,7 @@ The engine is not "RAG with a fact-check prompt". It is a three-gate funnel:
 3. **Never let Gate C run before Gate A and Gate B pass.** It is not a fallback checker.
    A failing deterministic check routed to the critic is a bug in Gate A being hidden.
 4. **Never use the same model family for the drafter and the critic.** `lite` is
-   `qwen3:8b` + `granite4.2:8b`; `full` is `gemma4:26b-a4b-it-q4_K_M` + `qwen3.6:35b-a3b`.
+   `qwen3:1.7b` + `granite3.3:2b`; `full` is `gemma4:26b-a4b-it-q4_K_M` + `qwen3.6:35b-a3b`.
    Same-family judging produces correlated errors the funnel cannot detect.
    `build_graph` asserts family disjointness; do not delete or weaken that assertion.
 5. **Never introduce an LLM call into `src/graph/assembly.py`.** The final answer is

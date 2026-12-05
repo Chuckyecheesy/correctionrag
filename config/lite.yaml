@@ -1,4 +1,4 @@
-# config/lite.yaml — 16 GB RAM / CPU preset (spec.md §6.2).
+# config/lite.yaml — 8 GB RAM / CPU preset (spec.md §6.2).
 #
 # Parity contract (design law L12): only the paths listed in
 # PRESET_DIFF_ALLOWLIST (src/config.py, spec.md §6.4) may differ from full.yaml.
@@ -12,7 +12,9 @@ preset: lite
 
 runtime:
   device: cpu
-  dtype: float32
+  # bfloat16 halves the reranker (2.3 -> 1.1 GB) and the NLI without moving the score
+  # scale; fp32 logits and bf16 logits agree to three decimals on this corpus.
+  dtype: bfloat16
   torch_threads: 8
   llm_timeout_s: 240
   request_deadline_s: 900
@@ -21,10 +23,10 @@ models:
   keep_alive: "30m"
   seed: 42
 
-  # PEI drafter — family `qwen`.
+  # PEI drafter — family `qwen`. 1.7B so the whole request fits an 8 GB machine.
   drafter:
     provider: ollama
-    tag: "qwen3:8b"
+    tag: "qwen3:1.7b"
     family: qwen
     num_ctx: 16384        # NEVER inherit Ollama's 4096 default (spec.md §3.2)
     num_predict: 2048
@@ -32,7 +34,7 @@ models:
   # Interpretation critic — family `granite`. MUST differ from the drafter's family.
   critic:
     provider: ollama
-    tag: "granite4.2:8b"
+    tag: "granite3.3:2b"
     family: granite
     num_ctx: 16384
     num_predict: 768
@@ -40,7 +42,7 @@ models:
   # Query rewriter — cheapest role; sharing the drafter's weights keeps one model warm.
   rewriter:
     provider: ollama
-    tag: "qwen3:8b"
+    tag: "qwen3:1.7b"
     family: qwen
     num_ctx: 16384
     num_predict: 512
@@ -57,6 +59,9 @@ models:
 
   reranker:
     provider: sentence-transformers
+    # Same checkpoint as `full`; lite halves it via runtime.dtype=bfloat16. Do NOT swap in
+    # a smaller checkpoint: bge-reranker-base scores a true pair at 0.27 vs 0.99 here,
+    # which turns every real question into HARD_LOW (spec.md §3.1).
     tag: "BAAI/bge-reranker-v2-m3"
     activation: sigmoid   # applied exactly once, in reranker._to_probability
     max_length: 512

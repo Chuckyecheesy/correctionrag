@@ -33,11 +33,11 @@ def make_claim(quote: str = QUOTE) -> AtomicClaim:
     )
 
 
-def make_parent() -> ParentChunk:
+def make_parent(parent_id: str = P1, title: str = "Annual report") -> ParentChunk:
     return ParentChunk(
-        parent_id=P1,
+        parent_id=parent_id,
         doc_id="d_0123456789ab",
-        title="Annual report",
+        title=title,
         heading_path=["Results", "Revenue"],
         text=QUOTE,
         token_count=20,
@@ -135,6 +135,67 @@ def test_duplicate_model_ids_keep_separate_gate_markers() -> None:
     assert answer.count("(≈ paraphrase)") == 1
     assert "(≈ paraphrase)  (note 2)" in answer
     assert "(≈ paraphrase)  (note 1)" not in answer
+
+
+def test_the_same_fact_from_two_parents_is_printed_once_and_cited_twice() -> None:
+    """The annual report and the quarterly update can both state 21%. One fact, one bullet,
+    one paraphrase marker, and both parents in the citation and the source list."""
+    second_parent = "p_000000000002"
+    first = make_claim()
+    second = AtomicClaim.model_validate(
+        {
+            "claim_id": "c02",
+            "point": POINT,
+            "evidence": [{"parent_id": second_parent, "exact_quote": QUOTE}],
+            "interpretation": INTERPRETATION,
+        }
+    )
+    state = make_state(
+        locked=[first, second],
+        gate_a={
+            claim_fingerprint(first): make_gate_a("EXACT"),
+            claim_fingerprint(second): make_gate_a("FUZZY"),
+        },
+    )
+    state.parents_by_id[second_parent] = make_parent(second_parent, "Quarterly update")
+
+    answer, reason = assemble_answer(state)
+
+    assert answer.count(POINT) == 1
+    assert f"1. {POINT} {INTERPRETATION} [{P1}, {second_parent}]" in answer
+    assert "2." not in answer
+    # One member was fuzzy, so the merged fact is not presented as verbatim.
+    assert answer.count("(≈ paraphrase)") == 1
+    assert f"- [{P1}] Annual report" in answer
+    assert f"- [{second_parent}] Quarterly update" in answer
+    assert reason is ExitReason.VERIFIED
+
+
+def test_a_different_interpretation_is_not_collapsed() -> None:
+    """Same point, different reading: two verified interpretations are two findings."""
+    second_parent = "p_000000000002"
+    first = make_claim()
+    second = AtomicClaim.model_validate(
+        {
+            "claim_id": "c02",
+            "point": POINT,
+            "evidence": [{"parent_id": second_parent, "exact_quote": QUOTE}],
+            "interpretation": "Enterprise demand drove the increase.",
+        }
+    )
+    state = make_state(
+        locked=[first, second],
+        gate_a={
+            claim_fingerprint(first): make_gate_a("EXACT"),
+            claim_fingerprint(second): make_gate_a("EXACT"),
+        },
+    )
+    state.parents_by_id[second_parent] = make_parent(second_parent, "Quarterly update")
+
+    answer, _ = assemble_answer(state)
+
+    assert answer.count(POINT) == 2
+    assert "Enterprise demand drove the increase." in answer
 
 
 def test_partial_coverage_disclaimer_appears_with_a_rejection() -> None:

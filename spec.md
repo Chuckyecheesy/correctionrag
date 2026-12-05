@@ -7,7 +7,7 @@
 | Distribution | `pei-rag` (import roots are the top-level packages under `src/`) |
 | License | Apache-2.0 |
 | Runtime | 100% local. No network egress at inference time, no paid APIs, no hosted vector DB |
-| Default preset | `lite` (`config/lite.yaml`, 16 GB RAM / CPU) |
+| Default preset | `lite` (`config/lite.yaml`, 8 GB RAM / CPU) |
 | Related documents | `CLAUDE.md`, `.cursorrules`, `README.md` |
 
 ---
@@ -109,7 +109,7 @@ anywhere in the request path.
 | Vector + sparse store | `qdrant-client` (local mode) | `>=1.12,<2` | On-disk at `data/qdrant`; named vectors `dense` + `sparse`; RRF fusion |
 | Sparse encoder | `fastembed` `Qdrant/bm25` | `>=0.4` | Client-side BM25 weights; local mode has no server-side IDF |
 | Dense encoder | `bge-m3` served by Ollama | — | `/api/embed`, 1024-d, batched, L2-normalised client-side |
-| Reranker | `BAAI/bge-reranker-v2-m3` | `sentence-transformers>=3.0` | Cross-encoder, sigmoid on raw logits, applied **exactly once** |
+| Reranker | `BAAI/bge-reranker-v2-m3` (bf16 on `lite`) | `sentence-transformers>=3.0` | Cross-encoder, sigmoid on raw logits, applied **exactly once** |
 | NLI (`lite`) | `tasksource/ModernBERT-base-nli` | `transformers>=4.46` | 3-way sequence classification, 8192-token capable |
 | NLI (`full`) | `MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli` | `transformers>=4.46` | 3-way sequence classification, 512-token limit |
 | LLM transport | `langchain-ollama` (`ChatOllama`) | `>=0.3` | Structured output via `format=<json schema>` |
@@ -122,18 +122,30 @@ anywhere in the request path.
 
 Both presets are first-class. Neither may lag the other in features or thresholds.
 
-| Role | `lite` (16 GB RAM / CPU) | `full` (24 GB+ VRAM) |
+| Role | `lite` (8 GB RAM / CPU) | `full` (24 GB+ VRAM) |
 |---|---|---|
-| PEI drafter | `qwen3:8b` (family `qwen`) | `gemma4:26b-a4b-it-q4_K_M` (family `gemma`) |
-| Interpretation critic | `granite4.2:8b` (family `granite`) | `qwen3.6:35b-a3b` (family `qwen`) |
+| PEI drafter | `qwen3:1.7b` (family `qwen`) | `gemma4:26b-a4b-it-q4_K_M` (family `gemma`) |
+| Interpretation critic | `granite3.3:2b` (family `granite`) | `qwen3.6:35b-a3b` (family `qwen`) |
 | NLI | `tasksource/ModernBERT-base-nli` | `MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli` |
-| Reranker | `BAAI/bge-reranker-v2-m3` | `BAAI/bge-reranker-v2-m3` |
+| Reranker | `BAAI/bge-reranker-v2-m3` (bf16) | `BAAI/bge-reranker-v2-m3` |
 | Embedder | `bge-m3` (1024-d) | `bge-m3` (1024-d) |
 
 Family disjointness holds in both presets by construction (`qwen`/`granite` in `lite`,
 `gemma`/`qwen` in `full`). L4 is enforced programmatically, not by convention, because
 the tempting "just run the same 8B model twice to save VRAM" edit is exactly the failure
 mode this project exists to prevent.
+
+`lite` targets an 8 GB machine. Its 1.7B drafter and 2B critic exist because an 8B
+`qwen3` needs a 7.9 GB footprint at `num_ctx` 16384, which does not fit beside macOS on
+8 GB — the preset shrinks the models, never a threshold.
+
+The reranker is the same checkpoint in both presets; `lite` loads it in `bfloat16`,
+halving 2.3 GB of weights to 1.1 GB **without moving the score scale**. Measured on this
+project's corpus: the true pair scores `p=0.9931` in bf16 and `p=0.9932` in fp32. A
+smaller checkpoint was measured first and rejected — `BAAI/bge-reranker-base` scored the
+same pair at `p=0.27`, under `rerank_low`, which would short-circuit every real question
+into a refusal. Swapping the model is a threshold change in disguise; swapping the dtype
+is not.
 
 ### 3.2 Ollama call contract (non-negotiable)
 
@@ -204,17 +216,36 @@ the count is the backstop, so it can never be optional.
 
 ### 3.3 Model lifecycle
 
-Load-once, never per request. Heavy artefacts are cached process-wide:
+Never per request, and never all at once. Two heavy artefacts are cached process-wide and
+released at the phase boundaries:
 
 ```python
 @lru_cache(maxsize=1)
-def get_reranker(cfg) -> CrossEncoder: ...
+def get_reranker(tag, max_length, device) -> CrossEncoder: ...   # retrieval only
 @lru_cache(maxsize=1)
-def get_nli(cfg) -> NliClassifier: ...
+def get_nli(preset) -> NliClassifier: ...                        # Gate B only
 ```
 
-Both are instantiated at graph build time (`graph.build.build_graph`), so a
-misconfiguration fails in the first 10 seconds rather than on a user's 90th request.
+The cross-encoder loads on the first rerank, after the query embeddings, so it is never
+resident while the Ollama embedder is — and a bad tag still fails on the first question
+rather than on a user's 90th. The NLI classifier loads at the first Gate B batch, so a
+first-pass short-circuit, an empty draft or a Gate-A-only failure never pays for it.
+
+`graph.build.release_torch_models` then clears both caches — and collects — immediately
+before every draft, so that **no torch model is resident while the drafter generates**:
+
+- the first draft and every retry release both; Gate B reloads the NLI for its batch and it
+  stays resident through Gate C, where 0.3 GB of bf16 weights beside a 2.9 GB critic is not
+  worth a second flush;
+- a MID-band rewrite keeps the reranker: the retrieval it triggers needs it back
+  immediately, so releasing it there would only buy one extra cold start;
+- a repair retrieval reloads the same cached cross-encoder instead of keeping a second copy.
+
+The reload is a cold start, and on an 8 GB host that trade is not close: the `lite` drafter
+is a 1.4 GB GGUF that still reserves a 16k KV cache, so a 1.1 GB cross-encoder alongside it
+is exactly what tips the machine into swap. Nothing about verification is weakened — a
+reloaded classifier is the same weights and the same thresholds.
+
 `torch.set_num_threads(cfg.runtime.torch_threads)` and `torch.inference_mode()` are set
 once. Token counting for chunking uses the `bge-m3` tokenizer via `transformers` — never
 a characters/4 heuristic, because chunk-size drift silently breaks the parent/child ratio
@@ -236,7 +267,7 @@ correctionrag/
 ├── .gitignore                     # data/, models/, .venv/, *.sqlite, benchmark out
 │
 ├── config/
-│   ├── lite.yaml                  # CPU preset: qwen3:8b + granite4.2:8b
+│   ├── lite.yaml                  # CPU preset: qwen3:1.7b + granite3.3:2b
 │   └── full.yaml                  # GPU preset: gemma4:26b-a4b + qwen3.6:35b-a3b
 │
 ├── src/
@@ -679,11 +710,14 @@ threshold pair where `low >= high`.
 
 ### 6.2 `config/lite.yaml`
 
+Target: an 8 GB CPU machine. Peak model demand is ~5–6 GB once the phase releases in §3.3
+apply.
+
 ```yaml
 preset: lite
 runtime:
   device: cpu
-  dtype: float32
+  dtype: bfloat16
   torch_threads: 8
   llm_timeout_s: 240
   request_deadline_s: 900
@@ -692,19 +726,19 @@ models:
   seed: 42
   drafter:
     provider: ollama
-    tag: qwen3:8b
+    tag: qwen3:1.7b
     family: qwen
     num_ctx: 16384
     num_predict: 2048
   critic:
     provider: ollama
-    tag: granite4.2:8b
+    tag: granite3.3:2b
     family: granite
     num_ctx: 16384
     num_predict: 768
   rewriter:
     provider: ollama
-    tag: qwen3:8b
+    tag: qwen3:1.7b
     family: qwen
     num_ctx: 16384
     num_predict: 512
@@ -1730,9 +1764,9 @@ Three drafts total, two retries. `max_retries=2` is satisfied exactly.
 
 ```
 answer = f"## Verified answer\n\n"
-for i, claim in enumerate(locked, 1):
-    marker = "" if gate_a[claim.claim_id].quote_match == "EXACT" else " (≈ paraphrase)"
-    answer += f"{i}. {claim.point} {claim.interpretation} [{claim.parent_id}]\n"
+for i, (claim, parent_ids, exact) in enumerate(distinct_facts(locked), 1):
+    marker = "" if exact else " (≈ paraphrase)"
+    answer += f"{i}. {claim.point} {claim.interpretation} [{', '.join(parent_ids)}]\n"
     answer += f"   > {abridge(claim.quote, 220)}{marker}  (note {i})\n\n"
 if unanswerable_aspects:
     answer += "### Not covered by the sources\n" + bullets + "\n"
@@ -1748,7 +1782,12 @@ Rules:
 
 - Every emitted sentence is a `point` or an `interpretation` that passed A, B and C. There
   is no synthesising sentence, no introduction, no "in summary".
-- Every citation is `[parent_id]` and every footnote quote is the verified quote.
+- Two locked claims that state the same `(point, interpretation)` are printed once, with
+  every verifying `parent_id` in the citation. Both claims stay in the state, so the
+  verification count and the source list are unchanged; the marker is `≈` if any merged
+  claim was not `EXACT`. A different interpretation of the same point is a separate fact.
+- Every citation is `[parent_id]` (comma-separated when a fact has several) and every
+  footnote quote is the verified quote.
 - `abridge` never rewrites: it truncates at a word boundary and appends `…`.
 - The partial-coverage disclaimer appears whenever claims were rejected at the retry
   ceiling. Its absence is a bug: it would present a filtered answer as a complete one.
@@ -1983,7 +2022,7 @@ else is a bug and prints a traceback.
 Per-request budgets on the reference hardware. These are engineering constraints, not
 marketing numbers; CI records them and a regression of more than 30% fails the build.
 
-| Stage | `lite` (16 GB CPU) | `full` (RTX 4090 24 GB) |
+| Stage | `lite` (8 GB CPU) | `full` (RTX 4090 24 GB) |
 |---|---|---|
 | Sparse + dense query embed | 60–120 ms | 20–40 ms |
 | Qdrant RRF (50+50 -> 25) | 5–15 ms | 5–15 ms |
@@ -1994,13 +2033,20 @@ marketing numbers; CI records them and a regression of more than 30% fails the b
 | Drafter, 4 claims | 60–180 s | 4–9 s |
 | **One-pass total** | **2–6 min** | **8–20 s** |
 
-The honest consequence: on CPU, `lite` is a batch/offline tool. A 3-attempt request can
-take 10–18 minutes. `--stream` prints stage progress to stderr so the operator knows the
-process is alive. Anyone expecting chat latency should use `full`.
+The honest consequence: on CPU, `lite` is a batch/offline tool. `--stream` prints stage
+progress to stderr so the operator knows the process is alive. Anyone expecting chat
+latency should use `full`.
 
-Memory: `lite` ~11–13 GB peak (two 8B models at 4-bit plus a 1.1 GB NLI plus 2.2 GB
-reranker, with only one LLM resident at a time thanks to `keep_alive`); `full` ~21 GB VRAM
-at `q4_K_M`. Qdrant local mode is memory-mapped; a 100k-child corpus costs ~450 MB of
+Measured on the 8 GB target after the §3.1 fit: one pass reached `VERIFIED` in under 90
+seconds end to end (`qwen3:1.7b` drafter, `granite3.3:2b` critic, 2 claims, 1 draft, 0
+retries, 3 LLM calls). The `lite` ranges above are conservative upper bounds, not a
+measurement of the current preset.
+
+Memory: `lite` ~5–6 GB of model demand at peak (a 1.7B drafter and a 2B critic, never both
+generating, plus a 0.3 GB NLI and a 1.1 GB reranker (both bf16), with only one LLM resident at a time
+thanks to `keep_alive`, and only the torch model for the current phase resident thanks to
+§3.3), which is what lets the preset run on an 8 GB machine; `full` ~21 GB VRAM at
+`q4_K_M`. Qdrant local mode is memory-mapped; a 100k-child corpus costs ~450 MB of
 vectors plus payload.
 
 ---

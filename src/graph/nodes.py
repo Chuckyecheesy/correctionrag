@@ -9,6 +9,7 @@ failure consumes exactly one graph retry as one ``ENVELOPE_UNPARSEABLE`` packet.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any, Literal
 
 from config import AppConfig
@@ -36,8 +37,19 @@ from state import RAGState
 from verification.funnel import run_funnel
 
 
-def draft_pei(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
-    """Produce one draft attempt, parsed per claim and merged against the locked claims."""
+def draft_pei(
+    state: RAGState,
+    cfg: AppConfig,
+    *,
+    release_torch: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Produce one draft attempt, parsed per claim and merged against the locked claims.
+
+    ``release_torch`` runs first: the reranker and the NLI classifier are freed so the
+    drafter is not competing with torch for RAM (spec.md §3.3).
+    """
+    if release_torch is not None:
+        release_torch()
     attempt = state.draft_attempts + 1
     system = render(
         "pei_drafter",
@@ -318,7 +330,8 @@ def rewrite_query(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
     """Rewrite the active queries once (spec.md §7.2, §13.2).
 
     The rewriter sees band, score and three truncated child previews — never full parent
-    text, so it cannot write a query containing the answer.
+    text, so it cannot write a query containing the answer. Unlike ``draft_pei`` this does
+    not release the cross-encoder: the retrieval it triggers needs it back immediately.
     """
     ceiling = cfg.limits.max_confidence_rewrites + cfg.limits.max_repair_retrievals
     if state.rewrite_count >= ceiling:

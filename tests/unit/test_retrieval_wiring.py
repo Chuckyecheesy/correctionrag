@@ -156,6 +156,31 @@ def test_idf_modifier_changes_sparse_scores(client: QdrantClient) -> None:
 # ------------------------------------------------------------------ reranker activation (P8)
 
 
+def test_reranker_cache_is_dropped_on_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Releasing must actually free the object; the next pass must get a fresh load."""
+    built: list[str] = []
+
+    def fake_build(
+        tag: str, max_length: int, device: str = "cpu", dtype: str = "float32"
+    ) -> object:
+        del max_length, device, dtype
+        built.append(tag)
+        return object()
+
+    monkeypatch.setattr(rerank, "build_reranker", fake_build)
+    rerank.release_reranker()
+
+    first = rerank.get_reranker("cache-test", 512, "cpu")
+    assert rerank.get_reranker("cache-test", 512, "cpu") is first
+    assert built == ["cache-test"]
+
+    rerank.release_reranker()
+    second = rerank.get_reranker("cache-test", 512, "cpu")
+
+    assert second is not first
+    assert built == ["cache-test", "cache-test"]
+
+
 def test_sigmoid_once_is_a_single_activation() -> None:
     assert sigmoid_once([0.0])[0] == pytest.approx(0.5)
     assert sigmoid_once([2.0])[0] == pytest.approx(0.880797, abs=1e-6)
@@ -182,8 +207,12 @@ def test_build_reranker_requests_identity_activation(
             captured["tag"] = tag
             captured.update(kwargs)
 
+    class FakeFloat32:
+        pass
+
     fake_torch = types.ModuleType("torch")
     fake_torch.nn = types.SimpleNamespace(Identity=FakeIdentity, Sigmoid=FakeSigmoid)
+    fake_torch.float32 = FakeFloat32
     fake_transformers = types.ModuleType("sentence_transformers")
     fake_transformers.CrossEncoder = FakeCrossEncoder  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
@@ -196,6 +225,9 @@ def test_build_reranker_requests_identity_activation(
     assert captured["max_length"] == 512
     assert isinstance(captured["activation_fn"], FakeIdentity)
     assert not isinstance(captured["activation_fn"], FakeSigmoid)
+    # The runtime dtype reaches the weights, so a preset can halve them without a
+    # second activation or a different score scale.
+    assert captured["model_kwargs"] == {"torch_dtype": FakeFloat32}
 
 
 def test_double_activation_would_make_the_bands_a_no_op() -> None:

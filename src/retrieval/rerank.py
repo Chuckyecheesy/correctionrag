@@ -14,13 +14,17 @@ post-hoc mapping; it is not the constructor argument.
 
 from __future__ import annotations
 
+import gc
 import importlib
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 
-def build_reranker(tag: str, max_length: int, device: str = "cpu") -> Any:
+def build_reranker(
+    tag: str, max_length: int, device: str = "cpu", dtype: str = "float32"
+) -> Any:
     """Construct the cross-encoder with identity activation on the configured device.
 
     ``device`` is explicit: sentence-transformers otherwise chooses the accelerator it
@@ -30,6 +34,10 @@ def build_reranker(tag: str, max_length: int, device: str = "cpu") -> Any:
     The imports are lazy so this module stays importable in the contract suite, where
     neither torch nor sentence-transformers is installed. The return type is the library's
     ``CrossEncoder``; it is ``Any`` because that class cannot be imported here.
+
+    ``dtype`` comes from ``runtime.dtype``: ``bfloat16`` halves the weights (2.3 GB to
+    1.1 GB at ``bge-reranker-v2-m3``) without changing the score scale, which is what lets
+    the CPU preset keep the calibrated ``rerank_low``/``rerank_high`` bands.
     """
     torch = importlib.import_module("torch")
     cross_encoder = importlib.import_module("sentence_transformers").CrossEncoder
@@ -38,7 +46,28 @@ def build_reranker(tag: str, max_length: int, device: str = "cpu") -> Any:
         max_length=max_length,
         activation_fn=torch.nn.Identity(),
         device=device,
+        model_kwargs={"torch_dtype": getattr(torch, dtype)},
     )
+
+
+@lru_cache(maxsize=1)
+def get_reranker(
+    tag: str, max_length: int, device: str = "cpu", dtype: str = "float32"
+) -> Any:
+    """Return the process-wide cross-encoder for this configuration, loading it once."""
+    return build_reranker(tag, max_length, device, dtype)
+
+
+def release_reranker() -> None:
+    """Drop the cached cross-encoder; the next retrieval pass reloads it.
+
+    The model is ~2.1 GB resident, and the request path releases it before asking an 8B
+    Ollama model for a draft: on an 8 GB host the two together are swap, not slowness
+    (spec.md §3.3). The cache stays process-wide, so a repair retrieval reloads the same
+    model instead of keeping a second copy alive.
+    """
+    get_reranker.cache_clear()
+    gc.collect()
 
 
 def sigmoid_once(logits: Sequence[float]) -> list[float]:

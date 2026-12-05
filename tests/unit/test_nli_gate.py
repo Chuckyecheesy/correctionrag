@@ -192,6 +192,35 @@ def test_claims_are_scored_in_one_batched_call(
     assert all(result.passed for result in results)
 
 
+def test_release_drops_the_classifier_and_the_next_verification_reloads_it(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gate B owns the NLI only for its batch; the cache is cleared between phases."""
+    built: list[str] = []
+
+    class CountingNli(FakeNli):
+        def __init__(
+            self, tag: str, device: str, dtype: str, max_length: int = 512
+        ) -> None:
+            del device, dtype
+            built.append(tag)
+            super().__init__(max_length=max_length)
+
+    monkeypatch.setattr(nli_gate, "NliClassifier", CountingNli)
+    nli_gate.release_nli()
+
+    first = nli_gate.get_nli(cfg)
+
+    assert nli_gate.get_nli(cfg) is first
+    assert built == [cfg.models.nli.tag]
+
+    nli_gate.release_nli()
+
+    assert nli_gate.get_nli(cfg) is not first
+    assert built == [cfg.models.nli.tag, cfg.models.nli.tag]
+    nli_gate.release_nli()
+
+
 def test_batches_respect_the_configured_batch_size(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

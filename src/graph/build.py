@@ -8,6 +8,12 @@ asks for a repair retrieval, or assembles.
 Both loops are bounded in state (``rewrite_count``, ``repair_retrievals``, ``retry_count``,
 ``retrieval_passes``); the graph only follows the routers, and the routers refuse to spend
 a counter they have already spent.
+
+Every draft goes through ``release_torch_models``: the reranker and the NLI classifier are
+dropped before the drafter speaks, so the generation never shares the machine with torch
+(spec.md §3.3). Gate B reloads the NLI it needs, and a repair retrieval reloads the
+cross-encoder, from the same process-wide caches. A rewrite keeps the reranker, because
+the retrieval it triggers needs it again immediately.
 """
 
 from __future__ import annotations
@@ -18,8 +24,21 @@ from langgraph.graph.state import CompiledStateGraph
 from config import AppConfig
 from graph import nodes
 from graph.routing import route_after_repair, route_after_retrieve
+from retrieval.rerank import release_reranker
 from retrieval.service import Retriever
 from state import RAGState
+from verification.nli_gate import release_nli
+
+
+def release_torch_models() -> None:
+    """Free the reranker and the NLI classifier before the drafter needs the RAM.
+
+    Both come back from their process-wide caches on the next retrieval or Gate B, so the
+    only cost is a cold start. On an 8 GB host a drafter holding a 16k KV cache plus ~1.4 GB
+    of torch weights is swap rather than a slow answer (spec.md §3.3).
+    """
+    release_reranker()
+    release_nli()
 
 
 def build_graph(cfg: AppConfig, retriever: Retriever) -> CompiledStateGraph:
@@ -28,7 +47,10 @@ def build_graph(cfg: AppConfig, retriever: Retriever) -> CompiledStateGraph:
     graph.add_node("retrieve", lambda state: nodes.retrieve(state, cfg, retriever))
     graph.add_node("rewrite_query", lambda state: nodes.rewrite_query(state, cfg))
     graph.add_node("safe_fallback", lambda state: nodes.safe_fallback(state, cfg))
-    graph.add_node("draft_pei", lambda state: nodes.draft_pei(state, cfg))
+    graph.add_node(
+        "draft_pei",
+        lambda state: nodes.draft_pei(state, cfg, release_torch=release_torch_models),
+    )
     graph.add_node("verify_claims", lambda state: nodes.verify_claims(state, cfg))
     graph.add_node("repair_route", lambda state: nodes.repair_route(state, cfg))
     graph.add_node("assemble", lambda state: nodes.assemble(state, cfg))

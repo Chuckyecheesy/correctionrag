@@ -5,9 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
+
 from config import AppConfig, load_preset
 from ingestion.records import Sparse
 from models import ScoredChild
+from retrieval import hybrid
 from retrieval.hybrid import HybridRetriever, band_for, select_window
 
 P1 = "p_000000000001"
@@ -153,6 +156,33 @@ def test_window_is_relative_deduped_and_capped() -> None:
     chosen = select_window(candidates, cfg)
 
     assert [item.parent_id for item in chosen] == [P1, P2]
+
+
+def test_retriever_reloads_a_released_reranker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drafting drops the cross-encoder cache; a repair retrieval must get it back."""
+    cfg = load_preset("lite")
+    built: list[str] = []
+
+    def fake_get_reranker(
+        tag: str, max_length: int, device: str = "cpu", dtype: str = "float32"
+    ) -> FakeReranker:
+        del max_length, device, dtype
+        built.append(tag)
+        return FakeReranker([4.0, 3.0, 2.0, 0.0])
+
+    monkeypatch.setattr(hybrid, "get_reranker", fake_get_reranker)
+    retriever = HybridRetriever(
+        cfg, client=FakeClient(), dense=FakeDense(), sparse=FakeSparse()
+    )
+
+    assert built == []  # nothing loads until a pass actually needs the reranker
+    retriever.retrieve(["revenue growth 2021"])
+    retriever.retrieve(["revenue growth 2021"])
+
+    # One load per pass, because the production path holds no reference of its own.
+    assert built == [cfg.models.reranker.tag, cfg.models.reranker.tag]
 
 
 def test_retrieve_translates_rrf_and_expands_parents() -> None:
