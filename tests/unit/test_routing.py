@@ -6,6 +6,8 @@ the exact retry arithmetic the node must apply, without a graph.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 
 from config import AppConfig, load_preset
@@ -13,6 +15,7 @@ from graph.routing import (
     blocking_packets,
     evidence_gap,
     repair_plan,
+    repair_update,
     route_after_repair,
     route_after_retrieve,
 )
@@ -27,7 +30,7 @@ def cfg() -> AppConfig:
 
 def packet(
     claim_id: str = "c01",
-    origin: str = "A",
+    origin: Literal["A", "B", "C", "SCHEMA"] = "A",
     *,
     evidence_missing: bool = True,
     repairable: bool = True,
@@ -167,15 +170,9 @@ def test_non_repairable_packet_blocks_only_when_nothing_survived(cfg: AppConfig)
 
 
 def apply_plan(s: RAGState, cfg: AppConfig) -> tuple[RAGState, str]:
-    """What the repair node will do with a plan: retry on work, retrieval only for a gap."""
-    plan = repair_plan(s, cfg)
-    updates: dict[str, object] = {"next_action": plan}
-    if plan != "assemble":
-        updates["retry_count"] = s.retry_count + 1
-        if plan == "retrieve_repair":
-            updates["repair_retrievals"] = s.repair_retrievals + 1
-            updates["retrieval_mode"] = "repair_pending"
-    return s.model_copy(update=updates), plan
+    """Merge the real node update, so the arithmetic under test is production code."""
+    update = repair_update(s, cfg)
+    return s.model_copy(update=update), update["next_action"]
 
 
 def test_node_applies_retry_and_repair_counters_exactly(cfg: AppConfig) -> None:
@@ -227,6 +224,36 @@ def test_node_leaves_a_clean_attempt_untouched(cfg: AppConfig) -> None:
     assert (applied.retry_count, applied.repair_retrievals) == (0, 0)
     assert applied.next_action == "assemble"
     assert route_after_repair(applied) == "assemble"
+
+
+def test_next_action_alone_decides_the_edge(cfg: AppConfig) -> None:
+    """A blocking packet cannot override a persisted assemble (spec.md §12.2)."""
+    s = state(
+        next_action="assemble",
+        retry_count=0,
+        attempt_locked_count=0,
+        failure_packets=[packet(origin="A", repairable=False)],
+    )
+
+    assert route_after_repair(s) == "assemble"
+
+
+def test_promoted_non_repairable_evidence_packet_still_retrieves(
+    cfg: AppConfig,
+) -> None:
+    """The promotion restores a dropped A claim to blocking, gap and all."""
+    s = state(
+        attempt_locked_count=0,
+        retry_count=0,
+        repair_retrievals=0,
+        failure_packets=[packet(origin="A", repairable=False, evidence_missing=True)],
+    )
+
+    assert repair_plan(s, cfg) == "retrieve_repair"
+
+
+def test_empty_packet_list_is_not_an_evidence_gap() -> None:
+    assert evidence_gap([]) is False
 
 
 # ------------------------------------------------------------------- edge mapping

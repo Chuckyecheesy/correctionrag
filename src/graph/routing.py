@@ -15,7 +15,7 @@ to call the first, persist the result, and let the second map it to a node name.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 
 from config import AppConfig
 from models import FailurePacket
@@ -26,8 +26,21 @@ RepairAction = Literal["draft", "retrieve_repair", "assemble"]
 RepairRoute = Literal["draft_pei", "rewrite_query", "assemble"]
 
 
+class RepairUpdate(TypedDict):
+    """The partial state a repair node merges after applying ``repair_update``."""
+
+    next_action: RepairAction
+    retry_count: NotRequired[int]
+    repair_retrievals: NotRequired[int]
+    retrieval_mode: NotRequired[Literal["repair_pending"]]
+
+
 def route_after_retrieve(state: RAGState, cfg: AppConfig) -> RetrieveRoute:
-    """Band routing (spec.md §9.3): hard exit, one rewrite, or draft."""
+    """Band routing (spec.md §9.3): hard exit, one rewrite, or draft.
+
+    ``cfg`` is part of the graph edge signature but the bands are already resolved into
+    ``state.band``; the thresholds live in Gate/retrieval code, not here.
+    """
     if state.band == "HARD_LOW":
         if state.retrieval_mode == "initial":
             return "short_circuit"  # nothing relevant on the first pass: 0 LLM calls
@@ -70,15 +83,32 @@ def repair_plan(state: RAGState, cfg: AppConfig) -> RepairAction:
     the persisted action.
     """
     blocking = blocking_packets(state)
-    if not blocking:
+    if not blocking or state.retry_count >= cfg.limits.max_retries:
         return "assemble"
-    if state.retry_count >= cfg.limits.max_retries:
-        return "assemble"
-    if any(packet.origin in {"A", "B"} for packet in blocking):
-        if state.repair_retrievals < 1 and evidence_gap(blocking):
-            return "retrieve_repair"
-        return "draft"
-    return "draft"  # C-only or SCHEMA: another draft, never a re-retrieval
+    if (
+        any(packet.origin in {"A", "B"} for packet in blocking)
+        and state.repair_retrievals < 1
+        and evidence_gap(blocking)
+    ):
+        return "retrieve_repair"
+    return "draft"  # C-only, SCHEMA, or a wording gap: another draft, no re-retrieval
+
+
+def repair_update(state: RAGState, cfg: AppConfig) -> RepairUpdate:
+    """The state the repair node must merge: the plan, and only the counters it spends.
+
+    Always persists ``next_action`` (including ``assemble``, which must not leave a stale
+    ``draft`` behind). ``retry_count`` is spent on any further work; the single repair
+    retrieval is spent only when the plan is ``retrieve_repair``.
+    """
+    plan = repair_plan(state, cfg)
+    update: RepairUpdate = {"next_action": plan}
+    if plan != "assemble":
+        update["retry_count"] = state.retry_count + 1
+        if plan == "retrieve_repair":
+            update["repair_retrievals"] = state.repair_retrievals + 1
+            update["retrieval_mode"] = "repair_pending"
+    return update
 
 
 def route_after_repair(state: RAGState) -> RepairRoute:
