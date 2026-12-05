@@ -23,7 +23,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Literal, Protocol
+from typing import Literal
 
 from config import AppConfig, load_preset
 from errors import ModelLabelError
@@ -40,17 +40,6 @@ class NliOutput:
     entailment: float
     neutral: float
     contradiction: float
-
-
-class NliScorer(Protocol):
-    """What Gate B needs from a classifier; the real one and the test fake both fit."""
-
-    tag: str
-    max_length: int
-
-    def count_tokens(self, text: str) -> int: ...
-
-    def score_batch(self, pairs: list[tuple[str, str]]) -> list[NliOutput]: ...
 
 
 def resolve_label_indices(id2label: Mapping[int, str]) -> dict[str, int]:
@@ -83,34 +72,22 @@ def unpack_probabilities(
 class NliClassifier:
     """Transformers-backed scorer. Construct once per preset, never per request."""
 
-    def __init__(
-        self,
-        tag: str,
-        device: str,
-        dtype: str,
-        max_length: int = 512,
-        *,
-        tokenizer: Any = None,
-        model: Any = None,
-    ) -> None:
+    def __init__(self, tag: str, device: str, dtype: str, max_length: int = 512) -> None:
+        # Imported here, not at module scope: the contract suite must not need torch.
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
         self.tag = tag
         self.device = device
         self.max_length = max_length
-        if tokenizer is None or model is None:
-            import torch
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-            tokenizer = tokenizer or AutoTokenizer.from_pretrained(tag)
-            model = (
-                model
-                or AutoModelForSequenceClassification.from_pretrained(
-                    tag, torch_dtype=getattr(torch, dtype)
-                )
-                .to(device)
-                .eval()
+        self.tok = AutoTokenizer.from_pretrained(tag)
+        self.model = (
+            AutoModelForSequenceClassification.from_pretrained(
+                tag, torch_dtype=getattr(torch, dtype)
             )
-        self.tok = tokenizer
-        self.model = model
+            .to(device)
+            .eval()
+        )
         # Resolved from the model config, never hardcoded: the checkpoints disagree.
         self.indices = resolve_label_indices(self.model.config.id2label)
 
@@ -145,14 +122,10 @@ def _load_nli(preset: str) -> NliClassifier:
     return NliClassifier(nli.tag, cfg.runtime.device, cfg.runtime.dtype, nli.max_length)
 
 
-def score_claims(
-    claims: list[AtomicClaim],
-    cfg: AppConfig,
-    classifier: NliScorer | None = None,
-) -> list[GateBResult]:
-    """Score every claim, one batched forward pass, results in input order."""
-    scorer = classifier if classifier is not None else get_nli(cfg)
-    results: list[GateBResult | None] = [None] * len(claims)
+def score_claims(claims: list[AtomicClaim], cfg: AppConfig) -> list[GateBResult]:
+    """Score every claim, batched by ``models.nli.batch_size``, results in input order."""
+    scorer = get_nli(cfg)
+    results: dict[int, GateBResult] = {}
     fitting: list[int] = []
 
     for index, claim in enumerate(claims):
@@ -161,27 +134,27 @@ def score_claims(
             scorer.count_tokens(claim.point),
             scorer.max_length,
         )
-        if not fits:
+        if fits:
+            fitting.append(index)
+        else:
             results[index] = _result(
                 claim, NliOutput(0.0, 0.0, 0.0), "NLI_INPUT_TOO_LONG", scorer.tag
             )
-        else:
-            fitting.append(index)
 
-    if fitting:
-        outputs = scorer.score_batch([(claims[i].quote, claims[i].point) for i in fitting])
-        if len(outputs) != len(fitting):
+    for offset in range(0, len(fitting), cfg.models.nli.batch_size):
+        indices = fitting[offset : offset + cfg.models.nli.batch_size]
+        outputs = scorer.score_batch([(claims[i].quote, claims[i].point) for i in indices])
+        if len(outputs) != len(indices):
             raise ValueError(
-                f"NLI returned {len(outputs)} scores for {len(fitting)} pairs; "
+                f"NLI returned {len(outputs)} scores for {len(indices)} pairs; "
                 "results are positional and cannot be matched"
             )
-        for index, output in zip(fitting, outputs, strict=True):
+        for index, output in zip(indices, outputs, strict=True):
             finite = _finite(output)
-            results[index] = _result(
-                claims[index], finite, _decide(finite, cfg), scorer.tag
-            )
+            results[index] = _result(claims[index], finite, _decide(finite, cfg), scorer.tag)
 
-    return [result for result in results if result is not None]
+    # Indexing every position fails loudly if a claim ever escaped without a result.
+    return [results[index] for index in range(len(claims))]
 
 
 def _finite(output: NliOutput) -> NliOutput:
@@ -200,9 +173,7 @@ def _decide(output: NliOutput, cfg: AppConfig) -> GateBCode:
     return "NLI_NOT_ENTAILED"
 
 
-def _result(
-    claim: AtomicClaim, output: NliOutput, code: GateBCode, tag: str
-) -> GateBResult:
+def _result(claim: AtomicClaim, output: NliOutput, code: GateBCode, tag: str) -> GateBResult:
     return GateBResult(
         claim_id=claim.claim_id,
         passed=code == "PASS",

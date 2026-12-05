@@ -545,7 +545,9 @@ class GateBResult(StrictModel):
     entailment: float = Field(ge=0.0, le=1.0)
     neutral: float = Field(ge=0.0, le=1.0)
     contradiction: float = Field(ge=0.0, le=1.0)
-    code: Literal["PASS", "NLI_NOT_ENTAILED", "NLI_CONTRADICTED"] = "PASS"
+    code: Literal[
+        "PASS", "NLI_NOT_ENTAILED", "NLI_CONTRADICTED", "NLI_INPUT_TOO_LONG"
+    ] = "PASS"
     model_tag: str
 
 
