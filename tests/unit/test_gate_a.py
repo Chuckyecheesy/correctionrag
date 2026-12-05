@@ -251,3 +251,27 @@ def test_gate_a_stays_under_five_milliseconds_per_claim(
     assert per_claim_ms < 5.0, (
         f"{expected_match} Gate A took {per_claim_ms:.2f} ms per claim on a 6 KB parent"
     )
+
+
+# ------------------------------------------------------------------------ evidence gap
+
+
+def test_absent_quote_keeps_the_gap_when_the_point_also_invents_a_name(
+    cfg: AppConfig,
+) -> None:
+    """A4 must OR into `evidence_missing`, not assign over A2's verdict (spec.md §11.2).
+
+    The claim has two defects: the quote is absent from this parent and the point names
+    an entity the parent never mentions. The quote may still exist in another parent, so
+    the router must see an evidence gap and spend its one repair retrieval.
+    """
+    claim = make_claim(
+        "Profits collapsed across every division.",
+        point="Profits collapsed 40% in Berlin.",
+        interpretation="Profits fell sharply in Berlin.",
+    )
+
+    result = gate_a(claim, make_parent(), cfg)
+
+    assert codes(result) == ["QUOTE_NOT_FOUND", "FACT_PARITY_MISMATCH"]
+    assert result.evidence_missing is True

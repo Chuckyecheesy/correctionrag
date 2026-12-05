@@ -73,6 +73,8 @@ def run_funnel(
         failed=[claim for claim in claims if claim.claim_id not in locked_ids],
         gate_a=a_results,
         gate_b=b_results,
+        # The contract stores verdicts as a bare list; it is aligned to b_pass, not to
+        # every claim. Callers that need the binding must use the id-keyed `verdicts`.
         gate_c=[verdicts[claim.claim_id] for claim in b_pass],
         packets=packets,
         claims_drafted=len(claims),
@@ -112,7 +114,7 @@ def _b_packet(claim: AtomicClaim, result: GateBResult) -> FailurePacket:
         origin="B",
         code=result.code,
         detail=_clip(
-            f"{result.code}: entailment {result.entailment:.3f}, "
+            f"entailment {result.entailment:.3f}, "
             f"contradiction {result.contradiction:.3f}",
             400,
         ),

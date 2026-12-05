@@ -119,7 +119,12 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
             )
         )
         # Numeric gaps may be fixed by a different parent; an invented name rarely is.
-        evidence_missing = bool(missing_numbers) and not missing_entities
+        # OR, not assign: a missing quote (A2) or mismatched parent (A3) already proved
+        # the evidence gap, and A4 must not erase it just because the point also names
+        # an invented entity — that would deny the claim its one repair retrieval.
+        evidence_missing = evidence_missing or (
+            bool(missing_numbers) and not missing_entities
+        )
 
     # A5 - advisory negation scan around the matched quote in the raw parent text.
     negation_hits: list[str] = []
