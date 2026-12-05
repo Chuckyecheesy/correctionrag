@@ -29,7 +29,7 @@ dependencies = [
     "PyYAML>=6.0,<7",
     "langgraph>=0.2.60,<0.5",
     "langchain-core>=0.3,<0.4",
-    "langchain-ollama>=0.2,<0.4",
+    "langchain-ollama>=0.3,<0.4",
     "qdrant-client>=1.16,<2",
     "fastembed>=0.4,<0.5",
     "sentence-transformers>=3.0,<4",
@@ -71,7 +71,7 @@ pei-rag = "cli:main"
 package-dir = { "" = "src" }
 # Top-level modules. Extend as state.py / cli.py land; subpackages (graph, retrieval,
 # verification, ingestion, llm, prompts) are picked up by packages.find below.
-py-modules = ["constants", "config", "models", "errors"]
+py-modules = ["constants", "config", "models", "errors", "state"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -95,7 +95,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["config", "constants", "models", "errors", "graph", "retrieval", "verification", "ingestion", "llm", "prompts"]
+known-first-party = ["config", "constants", "models", "errors", "state", "graph", "retrieval", "verification", "ingestion", "llm", "prompts"]
 
 [tool.mypy]
 python_version = "3.11"

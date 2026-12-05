@@ -112,7 +112,7 @@ anywhere in the request path.
 | Reranker | `BAAI/bge-reranker-v2-m3` | `sentence-transformers>=3.0` | Cross-encoder, sigmoid on raw logits, applied **exactly once** |
 | NLI (`lite`) | `tasksource/ModernBERT-base-nli` | `transformers>=4.46` | 3-way sequence classification, 8192-token capable |
 | NLI (`full`) | `MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli` | `transformers>=4.46` | 3-way sequence classification, 512-token limit |
-| LLM transport | `langchain-ollama` (`ChatOllama`) | `>=0.2` | Structured output via `format=<json schema>` |
+| LLM transport | `langchain-ollama` (`ChatOllama`) | `>=0.3` | Structured output via `format=<json schema>` |
 | String proof | `rapidfuzz` | `>=3.9` | `fuzz.partial_ratio` only; no other algorithm may be substituted |
 | Parsing | `pypdf`, `python-docx`, `beautifulsoup4` | current | PDF / DOCX / HTML / MD / TXT |
 | CLI | `typer` + `rich` | `>=0.12` | `pei-rag ingest`, `pei-rag ask`, `pei-rag eval` |
