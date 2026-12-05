@@ -105,8 +105,11 @@ mypy_path = "src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
+# Heavy optional runtime deps are not installed for the contract suite (no torch in CI),
+# so the checker cannot read their stubs. They are imported lazily; the transports that
+# use them stay untyped rather than forcing a multi-gigabyte install on every check.
 [[tool.mypy.overrides]]
-module = ["yaml.*"]
+module = ["yaml.*", "torch.*", "transformers.*"]
 ignore_missing_imports = true
 
 [tool.coverage.run]

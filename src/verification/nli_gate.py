@@ -1,0 +1,214 @@
+"""Gate B — local NLI between the quote and the point (spec.md §11.3).
+
+Premise is the verified quote, hypothesis is the claim's **point** (never the
+interpretation: Gate C owns that and can read the whole chunk). The encoded pair must fit
+the model window **before** the forward pass, or the claim fails
+``NLI_INPUT_TOO_LONG`` — an over-long pair is unverifiable, not unentailed, and silently
+truncating the premise is how a claim once got scored against text its quote never said.
+
+Labels are resolved from ``config.id2label`` by case-insensitive substring, never by index:
+the two checkpoints do not share an index order, and a revision may reorder them. A missing
+label raises at load time; it never defaults to PASS.
+
+Contradiction is checked before entailment: a claim can be both low-entailment and
+high-contradiction, and contradiction is the more severe signal.
+
+No ML import happens at module import: torch and transformers are loaded only when a real
+classifier is constructed, so the contract suite (and CI) runs without them.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any, Literal, Protocol
+
+from config import AppConfig, load_preset
+from errors import ModelLabelError
+from models import AtomicClaim, GateBResult
+from verification.nli_window import pair_fits_window
+
+REQUIRED_LABELS: tuple[str, ...] = ("entailment", "neutral", "contradiction")
+
+GateBCode = Literal["PASS", "NLI_NOT_ENTAILED", "NLI_CONTRADICTED", "NLI_INPUT_TOO_LONG"]
+
+
+@dataclass(frozen=True)
+class NliOutput:
+    entailment: float
+    neutral: float
+    contradiction: float
+
+
+class NliScorer(Protocol):
+    """What Gate B needs from a classifier; the real one and the test fake both fit."""
+
+    tag: str
+    max_length: int
+
+    def count_tokens(self, text: str) -> int: ...
+
+    def score_batch(self, pairs: list[tuple[str, str]]) -> list[NliOutput]: ...
+
+
+def resolve_label_indices(id2label: Mapping[int, str]) -> dict[str, int]:
+    """Map each required label to its index by substring, or raise ``ModelLabelError``."""
+    by_name = {str(name).casefold(): int(index) for index, name in id2label.items()}
+    resolved: dict[str, int] = {}
+    for required in REQUIRED_LABELS:
+        matches = sorted(index for name, index in by_name.items() if required in name)
+        if not matches:
+            raise ModelLabelError(f"no id2label entry contains {required!r}: {dict(id2label)}")
+        resolved[required] = matches[0]
+    if len(set(resolved.values())) != len(REQUIRED_LABELS):
+        raise ModelLabelError(
+            f"id2label does not give {REQUIRED_LABELS} distinct indices: {dict(id2label)}"
+        )
+    return resolved
+
+
+def unpack_probabilities(
+    probabilities: Sequence[float], indices: Mapping[str, int]
+) -> NliOutput:
+    """Read the three probabilities from their resolved positions."""
+    return NliOutput(
+        entailment=float(probabilities[indices["entailment"]]),
+        neutral=float(probabilities[indices["neutral"]]),
+        contradiction=float(probabilities[indices["contradiction"]]),
+    )
+
+
+class NliClassifier:
+    """Transformers-backed scorer. Construct once per preset, never per request."""
+
+    def __init__(
+        self,
+        tag: str,
+        device: str,
+        dtype: str,
+        max_length: int = 512,
+        *,
+        tokenizer: Any = None,
+        model: Any = None,
+    ) -> None:
+        self.tag = tag
+        self.device = device
+        self.max_length = max_length
+        if tokenizer is None or model is None:
+            import torch
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+            tokenizer = tokenizer or AutoTokenizer.from_pretrained(tag)
+            model = (
+                model
+                or AutoModelForSequenceClassification.from_pretrained(
+                    tag, torch_dtype=getattr(torch, dtype)
+                )
+                .to(device)
+                .eval()
+            )
+        self.tok = tokenizer
+        self.model = model
+        # Resolved from the model config, never hardcoded: the checkpoints disagree.
+        self.indices = resolve_label_indices(self.model.config.id2label)
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.tok.encode(text, add_special_tokens=False))
+
+    def score_batch(self, pairs: list[tuple[str, str]]) -> list[NliOutput]:
+        import torch
+
+        with torch.inference_mode():
+            enc = self.tok(
+                [premise for premise, _ in pairs],
+                [hypothesis for _, hypothesis in pairs],
+                truncation=False,
+                max_length=self.max_length,
+                padding=True,
+                return_tensors="pt",
+            ).to(self.device)
+            probs = self.model(**enc).logits.softmax(dim=-1).float().cpu()
+        return [unpack_probabilities(row.tolist(), self.indices) for row in probs]
+
+
+def get_nli(cfg: AppConfig) -> NliClassifier:
+    """Process-wide cached classifier for the configured preset (spec.md §3.3)."""
+    return _load_nli(cfg.preset)
+
+
+@lru_cache(maxsize=1)
+def _load_nli(preset: str) -> NliClassifier:
+    cfg = load_preset(preset)
+    nli = cfg.models.nli
+    return NliClassifier(nli.tag, cfg.runtime.device, cfg.runtime.dtype, nli.max_length)
+
+
+def score_claims(
+    claims: list[AtomicClaim],
+    cfg: AppConfig,
+    classifier: NliScorer | None = None,
+) -> list[GateBResult]:
+    """Score every claim, one batched forward pass, results in input order."""
+    scorer = classifier if classifier is not None else get_nli(cfg)
+    results: list[GateBResult | None] = [None] * len(claims)
+    fitting: list[int] = []
+
+    for index, claim in enumerate(claims):
+        fits = pair_fits_window(
+            scorer.count_tokens(claim.quote),
+            scorer.count_tokens(claim.point),
+            scorer.max_length,
+        )
+        if not fits:
+            results[index] = _result(
+                claim, NliOutput(0.0, 0.0, 0.0), "NLI_INPUT_TOO_LONG", scorer.tag
+            )
+        else:
+            fitting.append(index)
+
+    if fitting:
+        outputs = scorer.score_batch([(claims[i].quote, claims[i].point) for i in fitting])
+        if len(outputs) != len(fitting):
+            raise ValueError(
+                f"NLI returned {len(outputs)} scores for {len(fitting)} pairs; "
+                "results are positional and cannot be matched"
+            )
+        for index, output in zip(fitting, outputs, strict=True):
+            finite = _finite(output)
+            results[index] = _result(
+                claims[index], finite, _decide(finite, cfg), scorer.tag
+            )
+
+    return [result for result in results if result is not None]
+
+
+def _finite(output: NliOutput) -> NliOutput:
+    """A non-finite probability is not evidence of entailment: fail the claim closed."""
+    values = (output.entailment, output.neutral, output.contradiction)
+    if not all(math.isfinite(value) for value in values):
+        return NliOutput(0.0, 0.0, 0.0)
+    return output
+
+
+def _decide(output: NliOutput, cfg: AppConfig) -> GateBCode:
+    if output.contradiction >= cfg.gates.nli_contradiction_max:
+        return "NLI_CONTRADICTED"
+    if output.entailment >= cfg.gates.nli_entailment_min:
+        return "PASS"
+    return "NLI_NOT_ENTAILED"
+
+
+def _result(
+    claim: AtomicClaim, output: NliOutput, code: GateBCode, tag: str
+) -> GateBResult:
+    return GateBResult(
+        claim_id=claim.claim_id,
+        passed=code == "PASS",
+        entailment=output.entailment,
+        neutral=output.neutral,
+        contradiction=output.contradiction,
+        code=code,
+        model_tag=tag,
+    )
