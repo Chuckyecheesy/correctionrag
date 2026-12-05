@@ -113,18 +113,24 @@ def entity_token_present(token: str, normalized_parent: str) -> bool:
     return re.search(pattern, normalized_parent, re.IGNORECASE) is not None
 
 
-def missing_atoms(claim_text: str, parent_text: str) -> tuple[list[str], list[str]]:
-    """Numbers absent from the parent, then entity spans absent from it."""
-    parent_keys = {atom.key for atom in extract_number_atoms(parent_text)}
+def missing_atoms(
+    claim_text: str, parent_text: str, *, normalized_parent: str | None = None
+) -> tuple[list[str], list[str]]:
+    """Numbers absent from the parent, then entity spans absent from it.
+
+    ``normalized_parent`` lets Gate A reuse the normalised text and offset map it already
+    built; normalisation is a Python-level pass and this function runs per claim.
+    """
+    parent_norm = normalized_parent if normalized_parent is not None else normalize(parent_text)
+    parent_keys = {atom.key for atom in extract_number_atoms(parent_norm)}
     missing_numbers: list[str] = []
     for atom in extract_number_atoms(claim_text):
         if atom.key not in parent_keys and atom.label not in missing_numbers:
             missing_numbers.append(atom.label)
 
-    normalized_parent = normalize(parent_text)
     missing_entities: list[str] = []
     for span in extract_entity_spans(claim_text):
-        if all(entity_token_present(token, normalized_parent) for token in span.tokens):
+        if all(entity_token_present(token, parent_norm) for token in span.tokens):
             continue
         if span.label not in missing_entities:
             missing_entities.append(span.label)

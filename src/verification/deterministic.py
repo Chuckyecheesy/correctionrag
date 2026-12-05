@@ -61,12 +61,18 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
             )
         )
 
-    # A2 - verbatim containment, then the specified fuzzy tolerance.
+    # A2 - verbatim containment, then the specified fuzzy tolerance. The alignment is
+    # computed once: its score is partial_ratio and its span locates the raw offsets that
+    # A5 needs, so a 6 KB parent is not scanned twice.
+    offsets: tuple[int, int] | None = None
     if quote_norm and quote_norm in parent_norm:
         quote_match = "EXACT"
         ratio = 100.0
+        start = parent_norm.find(quote_norm)
+        offsets = (mapping[start], mapping[start + len(quote_norm) - 1] + 1)
     elif quote_norm:
-        ratio = float(fuzz.partial_ratio(quote_norm, parent_norm))
+        alignment = fuzz.partial_ratio_alignment(quote_norm, parent_norm)
+        ratio = float(alignment.score) if alignment is not None else 0.0
         if ratio >= cfg.gates.quote_partial_ratio:
             quote_match = "FUZZY"
         else:
@@ -78,6 +84,11 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
                 )
             )
             evidence_missing = True
+        if alignment is not None and alignment.dest_end > alignment.dest_start:
+            offsets = (
+                mapping[alignment.dest_start],
+                mapping[alignment.dest_end - 1] + 1,
+            )
 
     # A3 - the claim must cite the parent it is being checked against.
     if claim.parent_id != parent.parent_id:
@@ -91,7 +102,9 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
 
     # A4 - exact number/entity parity with the full parent text.
     missing_numbers, missing_entities = missing_atoms(
-        f"{claim.point} {claim.interpretation}", parent.text
+        f"{claim.point} {claim.interpretation}",
+        parent.text,
+        normalized_parent=parent_norm,
     )
     if missing_numbers or missing_entities:
         failures.append(
@@ -110,7 +123,6 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
 
     # A5 - advisory negation scan around the matched quote in the raw parent text.
     negation_hits: list[str] = []
-    offsets = _quote_offsets(quote_norm, parent_norm, mapping)
     if offsets is not None:
         start, end = offsets
         window = parent.text[
@@ -130,21 +142,6 @@ def gate_a(claim: AtomicClaim, parent: ParentChunk, cfg: AppConfig) -> GateAResu
         failures=failures,
         evidence_missing=evidence_missing,
     )
-
-
-def _quote_offsets(
-    quote_norm: str, parent_norm: str, mapping: list[int]
-) -> tuple[int, int] | None:
-    """Raw-text offsets of the quote, exactly or via the fuzzy alignment."""
-    if not quote_norm or not parent_norm:
-        return None
-    start = parent_norm.find(quote_norm)
-    if start >= 0:
-        return mapping[start], mapping[start + len(quote_norm) - 1] + 1
-    alignment = fuzz.partial_ratio_alignment(quote_norm, parent_norm)
-    if alignment is None or alignment.dest_end <= alignment.dest_start:
-        return None
-    return mapping[alignment.dest_start], mapping[alignment.dest_end - 1] + 1
 
 
 def _failure(code: GateACode, detail: str) -> GateAFailure:

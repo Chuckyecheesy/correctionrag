@@ -223,10 +223,24 @@ def test_negation_outside_the_window_is_ignored(cfg: AppConfig) -> None:
 # --------------------------------------------------------------------------- budget
 
 
-def test_gate_a_stays_under_five_milliseconds_per_claim(cfg: AppConfig) -> None:
-    parent = make_parent((PARENT_TEXT + " ") * 40)  # ~6 KB
-    claim = make_claim()
-    gate_a(claim, parent, cfg)  # warm the caches
+FUZZY_QUOTE = (
+    QUOTE + " Costs fell by 3 percent in the same period."
+).replace("every", "evry")
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected_match"),
+    [(QUOTE, "EXACT"), (FUZZY_QUOTE, "FUZZY")],
+    ids=["exact", "paraphrased"],
+)
+def test_gate_a_stays_under_five_milliseconds_per_claim(
+    cfg: AppConfig, quote: str, expected_match: str
+) -> None:
+    """The fuzzy path is the expensive one: it scores the quote against 6 KB of parent."""
+    parent = make_parent((PARENT_TEXT + " ") * 50)  # ~6 KB
+    claim = make_claim(quote)
+    warm = gate_a(claim, parent, cfg)  # warm the caches
+    assert warm.quote_match == expected_match, "the timed path is not the intended one"
 
     runs = 20
     started = time.perf_counter()
@@ -234,4 +248,6 @@ def test_gate_a_stays_under_five_milliseconds_per_claim(cfg: AppConfig) -> None:
         gate_a(claim, parent, cfg)
     per_claim_ms = (time.perf_counter() - started) * 1000 / runs
 
-    assert per_claim_ms < 5.0, f"Gate A took {per_claim_ms:.2f} ms per claim"
+    assert per_claim_ms < 5.0, (
+        f"{expected_match} Gate A took {per_claim_ms:.2f} ms per claim on a 6 KB parent"
+    )
