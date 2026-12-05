@@ -144,7 +144,7 @@ resp = chat.invoke(
     options={"temperature": 0.0, "seed": 42,
              "num_ctx": 16384, "num_predict": role_max_predict},
 )
-data = Schema.model_validate_json(resp.content)   # raises SchemaViolation
+data = Schema.model_validate_json(resp.content)   # raises ValidationError (critic: CRITIC_ERROR)
 ```
 
 - `format=` receives the pydantic JSON Schema (uses `$defs`/`$ref`; pass it unmodified).
