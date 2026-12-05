@@ -75,10 +75,14 @@ def audit(
             )
         except (ValidationError, SchemaViolation) as exc:
             verdict = _critic_error(exc)
-            packets.append(_error_packet(claim, verdict))
+            packets.append(
+                _packet(claim, FlawCategory.CRITIC_ERROR.value, verdict.critique, ERROR_HINT)
+            )
         else:
             if verdict.status == "FAIL":
-                packets.append(_failure_packet(claim, verdict))
+                packets.append(
+                    _packet(claim, verdict.flaw_category.value, verdict.critique, REPAIR_HINT)
+                )
         verdicts[claim.claim_id] = verdict
 
     return verdicts, packets
@@ -104,8 +108,17 @@ def _user(
 
 
 def _critic_error(exc: Exception) -> CriticVerdict:
-    """The claim fails closed with an engine-injected verdict; it never becomes PASS."""
-    critique = _clip(" ".join(str(exc).split()), 300)
+    """The claim fails closed with an engine-injected verdict; it never becomes PASS.
+
+    The reason comes from the validation messages, not ``str(exc)``: the latter embeds
+    ``input_value``, which would forward the model's malformed JSON into the drafter's
+    next prompt (spec.md §12.2).
+    """
+    if isinstance(exc, ValidationError):
+        reason = "; ".join(str(error["msg"]) for error in exc.errors())
+    else:
+        reason = str(exc)
+    critique = _clip(" ".join(f"Critic verdict rejected: {reason}".split()), 300)
     return CriticVerdict(
         status="FAIL",
         flaw_category=FlawCategory.CRITIC_ERROR,
@@ -113,27 +126,15 @@ def _critic_error(exc: Exception) -> CriticVerdict:
     )
 
 
-def _failure_packet(claim: AtomicClaim, verdict: CriticVerdict) -> FailurePacket:
+def _packet(claim: AtomicClaim, code: str, detail: str, hint: str) -> FailurePacket:
     return FailurePacket(
         claim_id=claim.claim_id,
         origin="C",
-        code=verdict.flaw_category.value,
-        detail=verdict.critique,
+        code=code,
+        detail=detail,
         evidence_missing=False,
         repairable=True,
-        repair_hint=REPAIR_HINT,
-    )
-
-
-def _error_packet(claim: AtomicClaim, verdict: CriticVerdict) -> FailurePacket:
-    return FailurePacket(
-        claim_id=claim.claim_id,
-        origin="C",
-        code=FlawCategory.CRITIC_ERROR.value,
-        detail=verdict.critique,
-        evidence_missing=False,
-        repairable=True,
-        repair_hint=ERROR_HINT,
+        repair_hint=hint,
     )
 
 

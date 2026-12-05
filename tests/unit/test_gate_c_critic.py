@@ -13,8 +13,15 @@ from typing import Any
 import pytest
 
 from config import AppConfig, load_preset
-from errors import CriticUnavailable
-from models import AtomicClaim, CriticVerdict, FlawCategory, GateAResult, ParentChunk
+from errors import CriticUnavailable, SchemaViolation
+from models import (
+    AtomicClaim,
+    CriticVerdict,
+    FailurePacket,
+    FlawCategory,
+    GateAResult,
+    ParentChunk,
+)
 from verification import critic_agent
 from verification.critic_agent import audit
 
@@ -37,13 +44,14 @@ def cfg() -> AppConfig:
 class FakeCritic:
     """Validates like the real transport; records the call it received."""
 
-    def __init__(self, raw: str) -> None:
-        self.raw = raw
+    def __init__(self, raw: str | list[str]) -> None:
+        self.raws = [raw] if isinstance(raw, str) else list(raw)
         self.calls: list[dict[str, Any]] = []
 
     def __call__(self, **kwargs: Any) -> CriticVerdict:
         self.calls.append(kwargs)
-        return kwargs["schema"].model_validate_json(self.raw)
+        raw = self.raws[min(len(self.calls), len(self.raws)) - 1]
+        return kwargs["schema"].model_validate_json(raw)
 
 
 def verdict_json(
@@ -89,12 +97,12 @@ def make_gate_a(*, flag: bool = True, hits: list[str] | None = None) -> GateARes
 def run_audit(
     monkeypatch: pytest.MonkeyPatch,
     cfg: AppConfig,
-    raw: str,
+    raw: str | list[str],
     *,
     claims: list[AtomicClaim] | None = None,
     parents: dict[str, ParentChunk] | None = None,
     gate_a: dict[str, GateAResult] | None = None,
-) -> tuple[FakeCritic, dict[str, CriticVerdict], list[Any]]:
+) -> tuple[FakeCritic, dict[str, CriticVerdict], list[FailurePacket]]:
     fake = FakeCritic(raw)
     monkeypatch.setattr(critic_agent, "structured_call", fake)
     batch = claims if claims is not None else [make_claim()]
@@ -174,6 +182,45 @@ def test_c5_fail_with_none_is_also_a_critic_error(
 
     assert verdicts["c01"].flaw_category is FlawCategory.CRITIC_ERROR
     assert [packet.code for packet in packets] == ["CRITIC_ERROR"]
+
+
+def test_verdicts_and_packets_stay_with_their_own_claim(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The id-keyed return is the only binding; a shifted verdict would be invisible."""
+    claims = [make_claim("c01"), make_claim("c02")]
+    _, verdicts, packets = run_audit(
+        monkeypatch,
+        cfg,
+        [verdict_json("PASS", "NONE"), verdict_json("FAIL", "SCOPE_OVERREACH")],
+        claims=claims,
+        gate_a={"c01": make_gate_a(), "c02": make_gate_a()},
+    )
+
+    assert set(verdicts) == {"c01", "c02"}
+    assert verdicts["c01"].status == "PASS"
+    assert verdicts["c02"].flaw_category is FlawCategory.SCOPE_OVERREACH
+    assert [packet.claim_id for packet in packets] == ["c02"]
+
+
+def test_non_text_response_fails_one_claim_as_critic_error(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-text response is a claim-level schema defect, not a dead critic."""
+
+    def junk(**_kwargs: Any) -> CriticVerdict:
+        raise SchemaViolation("critic returned non-text content: list")
+
+    monkeypatch.setattr(critic_agent, "structured_call", junk)
+
+    verdicts, packets = audit(
+        [make_claim()], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    assert verdicts["c01"].flaw_category is FlawCategory.CRITIC_ERROR
+    (packet,) = packets
+    assert packet.code == "CRITIC_ERROR"
+    assert "non-text" in packet.detail
 
 
 # ----------------------------------------------------------------- transport/prompt
