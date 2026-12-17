@@ -194,6 +194,11 @@ Hosted APIs are forbidden in the request path. The only permitted endpoints are
 - `RAGState` must remain JSON-serialisable (no `Any`, no arbitrary objects) so
   `MemorySaver` checkpoints and integration tests can compare serialised snapshots.
 - Nodes return partial dicts; only `trace` carries a reducer (`operator.add`).
+- Telemetry is measured, not estimated. `prompt_tokens_est` and `completion_tokens_est`
+  hold the exact `prompt_eval_count` and `eval_count` from each Ollama response, summed by
+  the node's `collect_usage` block. The `_ms` fields and `TraceEvent.elapsed_ms` are real
+  wall-clock readings. The token fields keep the `_est` suffix for wire compatibility;
+  describe them as exact counts, not estimates.
 - No hand-written JSON examples in prompts. A drifting example is a schema bug that no
   test can see.
 

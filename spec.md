@@ -679,14 +679,19 @@ class TraceEvent(StrictModel):
 
 class Telemetry(StrictModel):
     llm_calls: int = 0
-    prompt_tokens_est: int = 0
-    completion_tokens_est: int = 0
-    gate_a_ms: float = 0.0
+    prompt_tokens_est: int = 0      # exact: sum of prompt_eval_count over calls
+    completion_tokens_est: int = 0  # exact: sum of eval_count over calls
+    gate_a_ms: float = 0.0          # wall time, summed over attempts
     gate_b_ms: float = 0.0
     gate_c_ms: float = 0.0
     retrieval_ms: float = 0.0
-    total_ms: float = 0.0
+    total_ms: float = 0.0           # wall time since request_started_ms
 ```
+
+The two token fields keep their `_est` names for wire compatibility, but they are not
+estimates: `structured_call` records the exact `prompt_eval_count` and `eval_count` from
+each Ollama response and the node's `collect_usage` block sums them. The `_ms` fields and
+`TraceEvent.elapsed_ms` are real `time.perf_counter` readings, not defaults.
 
 ### 5.1 Why `claim_id` is `^c[0-9]{2}$` and engine-internal ids are separate
 
