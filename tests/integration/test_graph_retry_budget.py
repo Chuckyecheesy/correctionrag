@@ -8,6 +8,7 @@ are all asserted here (spec.md §19.1).
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from config import AppConfig, load_preset
 from constants import FALLBACK_TEXT
 from graph import nodes
 from graph.build import build_graph
-from models import ExitReason, ParentChunk, RetrievalResult
+from models import ExitReason, ParentChunk, RetrievalResult, Telemetry, TraceEvent
 from state import RAGState
 from verification import critic_agent, nli_gate
 from verification.nli_gate import NliOutput
@@ -426,6 +427,42 @@ def test_torch_models_are_released_before_every_draft_and_no_rewrite(
     # The rewrite is call 1; releases happen only after it, once before each of 3 drafts.
     assert released_at == [1, 2, 3]
     assert field(result, "draft_attempts") == 3
+
+
+def test_trace_and_telemetry_carry_real_timings(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every node stamps its own elapsed_ms, and telemetry sums the phases it owns."""
+    transport = FakeTransport([draft_json()])
+    monkeypatch.setattr(nodes, "structured_call", transport)
+    monkeypatch.setattr(
+        critic_agent,
+        "structured_call",
+        FakeCritic(verdict_json("PASS", "NONE")),
+    )
+    monkeypatch.setattr(nli_gate, "get_nli", lambda _cfg: FakeNli())
+    initial = RAGState(query=QUESTION, request_started_ms=time.time() * 1000.0)
+
+    result = build_graph(
+        cfg, retriever=FakeRetriever([retrieval(make_parent())])
+    ).invoke(initial.model_dump())
+
+    events = [TraceEvent.model_validate(ev) for ev in field(result, "trace")]
+    telemetry = Telemetry.model_validate(field(result, "telemetry"))
+    assert [event.node for event in events] == [
+        "retrieve",
+        "draft_pei",
+        "verify_claims",
+        "repair_route",
+        "assemble",
+    ]
+    assert all(event.elapsed_ms >= 0.0 for event in events)
+    assert any(event.elapsed_ms > 0.0 for event in events)
+    assert telemetry.retrieval_ms > 0.0
+    assert telemetry.gate_a_ms > 0.0
+    assert telemetry.gate_b_ms >= 0.0
+    assert telemetry.gate_c_ms >= 0.0
+    assert telemetry.total_ms > 0.0
 
 
 def test_build_wires_retrieval_and_rewrite(cfg: AppConfig) -> None:

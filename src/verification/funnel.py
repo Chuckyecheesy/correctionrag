@@ -12,6 +12,8 @@ verified by all three gates.
 
 from __future__ import annotations
 
+import time
+
 from config import AppConfig
 from models import (
     AtomicClaim,
@@ -38,15 +40,20 @@ def run_funnel(
     cfg: AppConfig,
 ) -> VerificationOutcome:
     """Verify each claim through A, B and C; lock only claims that pass all three."""
+    a_start = time.perf_counter()
     a_results = [_gate_a(claim, parents_by_id, cfg) for claim in claims]
+    gate_a_ms = _ms_since(a_start)
     a_pass = [claim for claim, result in zip(claims, a_results, strict=True) if result.passed]
 
     # An empty draft must not load the NLI model to score zero pairs.
+    b_start = time.perf_counter()
     b_results = nli_gate.score_claims(a_pass, cfg) if a_pass else []
+    gate_b_ms = _ms_since(b_start)
     b_pass = [
         claim for claim, result in zip(a_pass, b_results, strict=True) if result.passed
     ]
 
+    c_start = time.perf_counter()
     verdicts, c_packets = critic_agent.audit(
         b_pass,
         question,
@@ -54,6 +61,7 @@ def run_funnel(
         {result.claim_id: result for result in a_results},
         cfg,
     )
+    gate_c_ms = _ms_since(c_start)
 
     locked = [claim for claim in b_pass if verdicts[claim.claim_id].status == "PASS"]
     locked_ids = {claim.claim_id for claim in locked}
@@ -80,7 +88,14 @@ def run_funnel(
         claims_drafted=len(claims),
         claims_passed_a=len(a_pass),
         claims_passed_b=len(b_pass),
+        gate_a_ms=gate_a_ms,
+        gate_b_ms=gate_b_ms,
+        gate_c_ms=gate_c_ms,
     )
+
+
+def _ms_since(start: float) -> float:
+    return round((time.perf_counter() - start) * 1000.0, 3)
 
 
 def _gate_a(

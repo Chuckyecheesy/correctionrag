@@ -654,6 +654,9 @@ class VerificationOutcome(StrictModel):
     claims_drafted: int = 0
     claims_passed_a: int = 0
     claims_passed_b: int = 0
+    gate_a_ms: float = 0.0
+    gate_b_ms: float = 0.0
+    gate_c_ms: float = 0.0
 
 
 # ------------------------------------------------------------------------- output + trace
