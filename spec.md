@@ -137,7 +137,9 @@ mode this project exists to prevent.
 
 `lite` targets an 8 GB machine. Its 1.7B drafter and 2B critic exist because an 8B
 `qwen3` needs a 7.9 GB footprint at `num_ctx` 16384, which does not fit beside macOS on
-8 GB — the preset shrinks the models, never a threshold.
+8 GB — the preset shrinks the models, never a threshold. A 4B drafter also fits, but it
+returns the same verified answer in about 7–9 minutes instead of under 90 seconds
+(§16), so 1.7B is the default.
 
 The reranker is the same checkpoint in both presets; `lite` loads it in `bfloat16`,
 halving 2.3 GB of weights to 1.1 GB **without moving the score scale**. Measured on this
@@ -2039,8 +2041,11 @@ latency should use `full`.
 
 Measured on the 8 GB target after the §3.1 fit: one pass reached `VERIFIED` in under 90
 seconds end to end (`qwen3:1.7b` drafter, `granite3.3:2b` critic, 2 claims, 1 draft, 0
-retries, 3 LLM calls). The `lite` ranges above are conservative upper bounds, not a
-measurement of the current preset.
+retries, 3 LLM calls). A `qwen3:4b` drafter was tried and rejected: it returned the same
+verified answer in 421 s (7–9 minutes across two runs), with under 20 s of Python CPU
+time, because at `num_ctx` 16384 a 4B model leaves no headroom on an 8 GB host and the
+machine pages. The `lite` ranges above are conservative upper bounds, not a measurement
+of the current preset.
 
 Memory: `lite` ~5–6 GB of model demand at peak (a 1.7B drafter and a 2B critic, never both
 generating, plus a 0.3 GB NLI and a 1.1 GB reranker (both bf16), with only one LLM resident at a time

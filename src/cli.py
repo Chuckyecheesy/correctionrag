@@ -17,6 +17,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from config import load_preset
 from errors import PeiRagError
@@ -103,10 +104,23 @@ def _ask(query: str, preset: str, *, as_json: bool) -> int:
 
     state = result if isinstance(result, dict) else result.model_dump()
     if as_json:
-        print(json.dumps(state, indent=2, default=str))
+        print(json.dumps(_json_state(state, initial), indent=2))
     else:
         print(state.get("final_answer") or "")
     return 0
+
+
+def _json_state(state: dict[str, Any], initial: RAGState) -> dict[str, Any]:
+    """The final state as plain JSON, not pydantic reprs.
+
+    LangGraph hands back live objects (``TraceEvent``, ``Telemetry``, ``ScoredChild``), and
+    ``json.dumps(..., default=str)`` turned every one of them into a repr string, which made
+    the trace unreadable by anything but a human. Validating the merged state into
+    ``RAGState`` and dumping it in JSON mode gives enums and nested models their contract
+    shape, and raises on an object the contract does not admit instead of stringifying it.
+    """
+    merged = {**initial.model_dump(), **state}
+    return RAGState.model_validate(merged).model_dump(mode="json")
 
 
 if __name__ == "__main__":  # pragma: no cover

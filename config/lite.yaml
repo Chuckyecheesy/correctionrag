@@ -23,7 +23,8 @@ models:
   keep_alive: "30m"
   seed: 42
 
-  # PEI drafter — family `qwen`. 1.7B so the whole request fits an 8 GB machine.
+  # PEI drafter — family `qwen`. 1.7B so the whole request fits an 8 GB machine;
+  # qwen3:4b gave the same verified answer in about 7–9 minutes (spec.md §16).
   drafter:
     provider: ollama
     tag: "qwen3:1.7b"

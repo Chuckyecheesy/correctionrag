@@ -11,6 +11,7 @@ import cli
 import graph.build
 import retrieval.hybrid
 from errors import IndexNotReady
+from models import Telemetry, TraceEvent
 
 
 class FakeGraph:
@@ -23,6 +24,11 @@ class FakeGraph:
             "final_answer": "Revenue grew 21 percent in 2021.",
             "exit_reason": "VERIFIED",
             "locked_claims": [],
+            # Live objects, exactly as LangGraph hands them back.
+            "telemetry": Telemetry(llm_calls=3),
+            "trace": [
+                TraceEvent(node="retrieve", action="retrieve", detail={"pass": 1})
+            ],
         }
 
 
@@ -62,6 +68,17 @@ def test_ask_json_prints_the_state(
     payload = json.loads(capsys.readouterr().out)
     assert payload["final_answer"] == "Revenue grew 21 percent in 2021."
     assert payload["exit_reason"] == "VERIFIED"
+    # The trace and telemetry must be JSON, not ``str(TraceEvent(...))``.
+    assert payload["trace"] == [
+        {
+            "node": "retrieve",
+            "action": "retrieve",
+            "detail": {"pass": 1},
+            "elapsed_ms": 0.0,
+        }
+    ]
+    assert payload["telemetry"]["llm_calls"] == 3
+    assert not any(isinstance(item, str) for item in payload["trace"])
 
 
 def test_ask_reports_a_missing_index_without_a_traceback(
