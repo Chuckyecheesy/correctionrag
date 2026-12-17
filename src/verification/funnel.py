@@ -45,7 +45,11 @@ def run_funnel(
     gate_a_ms = _ms_since(a_start)
     a_pass = [claim for claim, result in zip(claims, a_results, strict=True) if result.passed]
 
-    # An empty draft must not load the NLI model to score zero pairs.
+    # An empty draft must not load the NLI model to score zero pairs. The cold reload
+    # after ``release_torch_models`` runs here, outside the timed window: ``gate_b_ms``
+    # measures scoring, not model loading (spec.md §5).
+    if a_pass:
+        nli_gate.get_nli(cfg)
     b_start = time.perf_counter()
     b_results = nli_gate.score_claims(a_pass, cfg) if a_pass else []
     gate_b_ms = _ms_since(b_start)

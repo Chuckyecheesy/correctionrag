@@ -95,7 +95,7 @@ def _ask(query: str, preset: str, *, as_json: bool) -> int:
         initial = RAGState(
             query=query,
             query_id=uuid.uuid4().hex,
-            request_started_ms=time.time() * 1000.0,
+            request_started_ms=time.perf_counter() * 1000.0,
         )
         result = graph.invoke(initial.model_dump())
     except PeiRagError as exc:

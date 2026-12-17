@@ -469,10 +469,14 @@ def _ms_since(start: float) -> float:
 
 
 def _total_ms(state: RAGState) -> float:
-    """Wall time since the caller stamped ``request_started_ms``; 0.0 when it did not."""
+    """Monotonic ms since the caller stamped ``request_started_ms``; 0.0 if unstamped.
+
+    Both ends read ``time.perf_counter`` so a wall-clock step cannot skew or clamp the
+    total (spec.md §5).
+    """
     if state.request_started_ms <= 0.0:
         return 0.0
-    return round(max(time.time() * 1000.0 - state.request_started_ms, 0.0), 3)
+    return round(max(time.perf_counter() * 1000.0 - state.request_started_ms, 0.0), 3)
 
 
 def _previews(state: RAGState) -> str:

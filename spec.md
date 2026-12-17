@@ -682,16 +682,20 @@ class Telemetry(StrictModel):
     prompt_tokens_est: int = 0      # exact: sum of prompt_eval_count over calls
     completion_tokens_est: int = 0  # exact: sum of eval_count over calls
     gate_a_ms: float = 0.0          # wall time, summed over attempts
-    gate_b_ms: float = 0.0
+    gate_b_ms: float = 0.0          # NLI scoring only, excludes the cold NLI reload
     gate_c_ms: float = 0.0
     retrieval_ms: float = 0.0
-    total_ms: float = 0.0           # wall time since request_started_ms
+    total_ms: float = 0.0           # monotonic ms since request_started_ms
 ```
 
 The two token fields keep their `_est` names for wire compatibility, but they are not
 estimates: `structured_call` records the exact `prompt_eval_count` and `eval_count` from
 each Ollama response and the node's `collect_usage` block sums them. The `_ms` fields and
-`TraceEvent.elapsed_ms` are real `time.perf_counter` readings, not defaults.
+`TraceEvent.elapsed_ms` are real `time.perf_counter` readings, not defaults. `total_ms`
+uses the same monotonic clock: both it and `request_started_ms` read `time.perf_counter`,
+so a wall-clock step cannot skew it. `gate_b_ms` excludes the NLI reload that follows
+`release_torch_models`; that load is inside `verify_claims`'s `elapsed_ms`, not inside
+Gate B's own time.
 
 ### 5.1 Why `claim_id` is `^c[0-9]{2}$` and engine-internal ids are separate
 
@@ -1841,7 +1845,7 @@ class RAGState(BaseModel):
     # request
     query: str
     query_id: str = ""
-    request_started_ms: float = 0.0
+    request_started_ms: float = 0.0  # time.perf_counter ms; total_ms starts here
 
     # retrieval
     active_queries: list[str] = Field(default_factory=list)

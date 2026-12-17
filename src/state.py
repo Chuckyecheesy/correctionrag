@@ -36,7 +36,7 @@ class RAGState(BaseModel):
     # request
     query: str
     query_id: str = ""
-    request_started_ms: float = 0.0
+    request_started_ms: float = 0.0  # time.perf_counter ms; total_ms starts here
 
     # retrieval
     active_queries: list[str] = Field(default_factory=list)

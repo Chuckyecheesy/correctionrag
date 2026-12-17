@@ -442,7 +442,7 @@ def test_trace_and_telemetry_carry_real_timings(
         FakeCritic(verdict_json("PASS", "NONE")),
     )
     monkeypatch.setattr(nli_gate, "get_nli", lambda _cfg: FakeNli())
-    initial = RAGState(query=QUESTION, request_started_ms=time.time() * 1000.0)
+    initial = RAGState(query=QUESTION, request_started_ms=time.perf_counter() * 1000.0)
 
     result = build_graph(
         cfg, retriever=FakeRetriever([retrieval(make_parent())])
