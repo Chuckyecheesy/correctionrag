@@ -24,7 +24,7 @@ from errors import (
 )
 from llm import structured
 from llm.budget import PROMPT_COUNT_SLACK, ollama_prompt_limit, usable_prompt_tokens
-from llm.structured import structured_call
+from llm.structured import collect_usage, structured_call
 from models import CriticVerdict
 
 NUM_CTX = 16384
@@ -158,6 +158,35 @@ def test_a_proven_intact_response_returns_the_validated_verdict(
 
     assert isinstance(verdict, CriticVerdict)
     assert verdict.status == "PASS"
+
+
+def test_collect_usage_sums_prompt_and_completion_tokens(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(monkeypatch, FakeChat(with_metadata(VERDICT, 700)))
+
+    with collect_usage() as usage:
+        structured_call(
+            role="critic", schema=CriticVerdict, system="rules", user="q", cfg=cfg
+        )
+        structured_call(
+            role="critic", schema=CriticVerdict, system="rules", user="q", cfg=cfg
+        )
+
+    assert (usage.prompt_tokens, usage.completion_tokens) == (1400, 6)
+
+
+def test_collect_usage_reads_the_usage_metadata_path_too(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(monkeypatch, FakeChat(with_count(VERDICT, 700)))
+
+    with collect_usage() as usage:
+        structured_call(
+            role="critic", schema=CriticVerdict, system="rules", user="q", cfg=cfg
+        )
+
+    assert (usage.prompt_tokens, usage.completion_tokens) == (700, 1)
 
 
 def test_call_carries_the_ollama_contract(

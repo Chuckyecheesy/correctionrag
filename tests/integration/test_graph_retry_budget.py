@@ -18,6 +18,7 @@ from config import AppConfig, load_preset
 from constants import FALLBACK_TEXT
 from graph import nodes
 from graph.build import build_graph
+from llm import structured
 from models import ExitReason, ParentChunk, RetrievalResult, Telemetry, TraceEvent
 from state import RAGState
 from verification import critic_agent, nli_gate
@@ -463,6 +464,34 @@ def test_trace_and_telemetry_carry_real_timings(
     assert telemetry.gate_b_ms >= 0.0
     assert telemetry.gate_c_ms >= 0.0
     assert telemetry.total_ms > 0.0
+
+
+def test_token_counts_fold_into_telemetry(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Token counts recorded by the transport during a node land in telemetry."""
+
+    class RecordingTransport(FakeTransport):
+        def __call__(self, **kwargs: Any) -> Any:
+            structured._record_usage(10, 5)
+            return super().__call__(**kwargs)
+
+    transport = RecordingTransport([draft_json()])
+    monkeypatch.setattr(nodes, "structured_call", transport)
+    monkeypatch.setattr(
+        critic_agent,
+        "structured_call",
+        FakeCritic(verdict_json("PASS", "NONE")),
+    )
+    monkeypatch.setattr(nli_gate, "get_nli", lambda _cfg: FakeNli())
+
+    result = build_graph(
+        cfg, retriever=FakeRetriever([retrieval(make_parent())])
+    ).invoke(RAGState(query=QUESTION).model_dump())
+
+    telemetry = Telemetry.model_validate(field(result, "telemetry"))
+    assert telemetry.llm_calls == 2
+    assert (telemetry.prompt_tokens_est, telemetry.completion_tokens_est) == (10, 5)
 
 
 def test_build_wires_retrieval_and_rewrite(cfg: AppConfig) -> None:

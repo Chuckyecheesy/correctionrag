@@ -20,7 +20,7 @@ from graph.assembly import assemble_answer
 from graph.claims import claim_fingerprint, dedupe_by_fingerprint
 from graph.draft_validation import parse_draft
 from graph.routing import repair_update
-from llm.structured import structured_call
+from llm.structured import TokenUsage, collect_usage, structured_call
 from models import (
     AtomicClaim,
     ExitReason,
@@ -66,14 +66,15 @@ def draft_pei(
     )
 
     try:
-        raw = structured_call(
-            role="drafter",
-            schema=PEIDraftOutput,
-            system=system,
-            user=user,
-            cfg=cfg,
-            validate=None,
-        )
+        with collect_usage() as usage:
+            raw = structured_call(
+                role="drafter",
+                schema=PEIDraftOutput,
+                system=system,
+                user=user,
+                cfg=cfg,
+                validate=None,
+            )
         parsed = parse_draft(raw, set(state.selected_parent_ids), cfg)
     except SchemaViolation as exc:
         packet = _envelope_packet(str(exc))
@@ -86,6 +87,7 @@ def draft_pei(
             duplicates=0,
             attempt=attempt,
             elapsed_ms=_ms_since(start),
+            usage=usage,
         )
 
     if parsed.draft is None:  # unreachable: envelope failure is the only None path
@@ -107,6 +109,7 @@ def draft_pei(
         duplicates=len(parsed.draft.claims) - len(fresh),
         attempt=attempt,
         elapsed_ms=_ms_since(start),
+        usage=usage,
     )
 
 
@@ -177,13 +180,20 @@ def _result(
     duplicates: int,
     attempt: int,
     elapsed_ms: float,
+    usage: TokenUsage,
 ) -> dict[str, Any]:
     merged = {key: list(value) for key, value in state.truncations.items()}
     for truncation in truncations:
         merged.setdefault(truncation.claim_id, []).append(truncation)
 
     telemetry = state.telemetry.model_copy(
-        update={"llm_calls": state.telemetry.llm_calls + 1}
+        update={
+            "llm_calls": state.telemetry.llm_calls + 1,
+            "prompt_tokens_est": state.telemetry.prompt_tokens_est
+            + usage.prompt_tokens,
+            "completion_tokens_est": state.telemetry.completion_tokens_est
+            + usage.completion_tokens,
+        }
     )
     event = TraceEvent(
         node="draft_pei",
@@ -218,7 +228,8 @@ def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
     """
     start = time.perf_counter()
     claims = state.draft.claims if state.draft is not None else []
-    outcome = run_funnel(claims, state.parents_by_id, state.query, cfg)
+    with collect_usage() as usage:
+        outcome = run_funnel(claims, state.parents_by_id, state.query, cfg)
     a_pass = [
         claim
         for claim, result in zip(claims, outcome.gate_a, strict=True)
@@ -241,6 +252,10 @@ def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
             "gate_a_ms": round(state.telemetry.gate_a_ms + outcome.gate_a_ms, 3),
             "gate_b_ms": round(state.telemetry.gate_b_ms + outcome.gate_b_ms, 3),
             "gate_c_ms": round(state.telemetry.gate_c_ms + outcome.gate_c_ms, 3),
+            "prompt_tokens_est": state.telemetry.prompt_tokens_est
+            + usage.prompt_tokens,
+            "completion_tokens_est": state.telemetry.completion_tokens_est
+            + usage.completion_tokens,
         }
     )
     event = TraceEvent(
@@ -389,18 +404,25 @@ def rewrite_query(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
         score=f"{state.top_score:.4f}",
         previews=_previews(state),
     )
-    output = structured_call(
-        role="rewriter",
-        schema=QueryRewriteOutput,
-        system=system,
-        user=user,
-        cfg=cfg,
-    )
+    with collect_usage() as usage:
+        output = structured_call(
+            role="rewriter",
+            schema=QueryRewriteOutput,
+            system=system,
+            user=user,
+            cfg=cfg,
+        )
     mode: Literal["repair", "rewrite"] = (
         "repair" if state.retrieval_mode == "repair_pending" else "rewrite"
     )
     telemetry = state.telemetry.model_copy(
-        update={"llm_calls": state.telemetry.llm_calls + 1}
+        update={
+            "llm_calls": state.telemetry.llm_calls + 1,
+            "prompt_tokens_est": state.telemetry.prompt_tokens_est
+            + usage.prompt_tokens,
+            "completion_tokens_est": state.telemetry.completion_tokens_est
+            + usage.completion_tokens,
+        }
     )
     event = TraceEvent(
         node="rewrite_query",

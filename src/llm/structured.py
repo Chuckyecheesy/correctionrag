@@ -22,6 +22,10 @@ envelope and per-claim parsing to ``graph.draft_validation.parse_draft`` (spec.m
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Final, Literal, TypeVar, cast, overload
 
 from httpx import HTTPError
@@ -82,6 +86,52 @@ def response_prompt_eval_count(resp: AIMessage) -> int | None:
     count = resp.response_metadata.get("prompt_eval_count")
     if count is None and resp.usage_metadata is not None:
         count = resp.usage_metadata.get("input_tokens")
+    if isinstance(count, int) and not isinstance(count, bool):
+        return count
+    return None
+
+
+@dataclass
+class TokenUsage:
+    """Exact prompt and completion token counts reported by Ollama for one phase."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+#: Set only inside ``collect_usage``; ``structured_call`` adds to it when present, so a
+#: direct call (tests, scripts) needs no collector and every existing caller is unchanged.
+_USAGE: ContextVar[TokenUsage | None] = ContextVar("ollama_token_usage", default=None)
+
+
+@contextmanager
+def collect_usage() -> Iterator[TokenUsage]:
+    """Sum the token counts of every ``structured_call`` made inside the block."""
+    usage = TokenUsage()
+    token = _USAGE.set(usage)
+    try:
+        yield usage
+    finally:
+        _USAGE.reset(token)
+
+
+def _record_usage(prompt_tokens: int, completion_tokens: int) -> None:
+    usage = _USAGE.get()
+    if usage is not None:
+        usage.prompt_tokens += prompt_tokens
+        usage.completion_tokens += completion_tokens
+
+
+def response_output_tokens(resp: AIMessage) -> int | None:
+    """Read ``eval_count`` from an Ollama response, or ``None`` when it is absent.
+
+    Same two sources and same strictness as ``response_prompt_eval_count``: a value that
+    is not a real integer is treated as missing. Missing completion tokens are recorded as
+    zero; unlike the prompt count they are not a truncation signal.
+    """
+    count = resp.response_metadata.get("eval_count")
+    if count is None and resp.usage_metadata is not None:
+        count = resp.usage_metadata.get("output_tokens")
     if isinstance(count, int) and not isinstance(count, bool):
         return count
     return None
@@ -181,6 +231,11 @@ def structured_call(
     # Post-call: the exact check, and it must run before anything believes the content.
     count = response_prompt_eval_count(resp)
     assert_not_truncated(count, num_ctx=role_cfg.num_ctx)
+    output_count = response_output_tokens(resp)
+    _record_usage(
+        count if count is not None else 0,
+        output_count if output_count is not None else 0,
+    )
 
     log.debug(
         "ollama %s: prompt~%d tokens, prompt_eval_count=%s, eval_count=%s",
