@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 import graph.build as graph_build
+import timing
 from config import AppConfig, load_preset
 from constants import FALLBACK_TEXT
 from graph import nodes
@@ -492,6 +493,84 @@ def test_token_counts_fold_into_telemetry(
     telemetry = Telemetry.model_validate(field(result, "telemetry"))
     assert telemetry.llm_calls == 2
     assert (telemetry.prompt_tokens_est, telemetry.completion_tokens_est) == (10, 5)
+
+
+class FakeClock:
+    """Monotonic clock that advances 0.1 s on every reading, so durations are exact."""
+
+    def __init__(self) -> None:
+        self.t = 100.0
+
+    def __call__(self) -> float:
+        self.t += 0.1
+        return self.t
+
+
+def test_gate_timings_and_tokens_accumulate_over_retries(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three failed drafts: the sums hold every attempt, not just the last one."""
+
+    class RecordingTransport(FakeTransport):
+        def __call__(self, **kwargs: Any) -> Any:
+            structured._record_usage(10, 5)
+            return super().__call__(**kwargs)
+
+    class RecordingCritic(FakeCritic):
+        def __call__(self, **kwargs: Any) -> Any:
+            structured._record_usage(100, 20)
+            return super().__call__(**kwargs)
+
+    transport = RecordingTransport([draft_json()] * 3)
+    monkeypatch.setattr(nodes, "structured_call", transport)
+    monkeypatch.setattr(
+        critic_agent,
+        "structured_call",
+        RecordingCritic(verdict_json("FAIL", "CAUSAL_LEAP")),
+    )
+    monkeypatch.setattr(nli_gate, "get_nli", lambda _cfg: FakeNli())
+    monkeypatch.setattr(timing, "perf_counter", FakeClock())
+    retriever = FakeRetriever([retrieval(make_parent())])
+    initial = RAGState(query=QUESTION, request_started_ms=100_000.0)
+
+    result = build_graph(cfg, retriever=retriever).invoke(initial.model_dump())
+
+    telemetry = Telemetry.model_validate(field(result, "telemetry"))
+    events = [TraceEvent.model_validate(ev) for ev in field(result, "trace")]
+    assert field(result, "draft_attempts") == 3
+    assert [e.node for e in events].count("verify_claims") == 3
+    assert telemetry.llm_calls == 6
+    assert telemetry.prompt_tokens_est == 3 * 10 + 3 * 100
+    assert telemetry.completion_tokens_est == 3 * 5 + 3 * 20
+    # The clock advances 0.1 s between a phase's start and end, so each attempt adds
+    # 100 ms; the sum over three attempts proves nothing is overwritten.
+    assert telemetry.gate_a_ms == 300.0
+    assert telemetry.gate_b_ms == 300.0
+    assert telemetry.gate_c_ms == 300.0
+    assert telemetry.total_ms > 0.0
+
+
+def test_rewrite_query_and_safe_fallback_stamp_elapsed_ms(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transport = FakeTransport(
+        [draft_json()], [rewrite_json("revenue growth 2021")]
+    )
+    monkeypatch.setattr(nodes, "structured_call", transport)
+    monkeypatch.setattr(timing, "perf_counter", FakeClock())
+
+    rewritten = nodes.rewrite_query(
+        RAGState(query=QUESTION, band="MID", top_score=0.60), cfg
+    )
+    (rewrite_event,) = rewritten["trace"]
+    assert rewrite_event.node == "rewrite_query"
+    assert rewrite_event.elapsed_ms == 100.0
+
+    monkeypatch.setattr(timing, "perf_counter", FakeClock())
+    fallback = nodes.safe_fallback(RAGState(query=QUESTION, top_score=0.44), cfg)
+    (fallback_event,) = fallback["trace"]
+    assert fallback_event.node == "safe_fallback"
+    assert fallback_event.elapsed_ms == 100.0
 
 
 def test_build_wires_retrieval_and_rewrite(cfg: AppConfig) -> None:

@@ -12,8 +12,6 @@ verified by all three gates.
 
 from __future__ import annotations
 
-import time
-
 from config import AppConfig
 from models import (
     AtomicClaim,
@@ -23,6 +21,7 @@ from models import (
     ParentChunk,
     VerificationOutcome,
 )
+from timing import clock_s, ms_since
 from verification import critic_agent, nli_gate
 from verification.deterministic import gate_a
 
@@ -40,9 +39,9 @@ def run_funnel(
     cfg: AppConfig,
 ) -> VerificationOutcome:
     """Verify each claim through A, B and C; lock only claims that pass all three."""
-    a_start = time.perf_counter()
+    a_start = clock_s()
     a_results = [_gate_a(claim, parents_by_id, cfg) for claim in claims]
-    gate_a_ms = _ms_since(a_start)
+    gate_a_ms = ms_since(a_start)
     a_pass = [claim for claim, result in zip(claims, a_results, strict=True) if result.passed]
 
     # An empty draft must not load the NLI model to score zero pairs. The cold reload
@@ -50,14 +49,14 @@ def run_funnel(
     # measures scoring, not model loading (spec.md §5).
     if a_pass:
         nli_gate.get_nli(cfg)
-    b_start = time.perf_counter()
+    b_start = clock_s()
     b_results = nli_gate.score_claims(a_pass, cfg) if a_pass else []
-    gate_b_ms = _ms_since(b_start)
+    gate_b_ms = ms_since(b_start)
     b_pass = [
         claim for claim, result in zip(a_pass, b_results, strict=True) if result.passed
     ]
 
-    c_start = time.perf_counter()
+    c_start = clock_s()
     verdicts, c_packets = critic_agent.audit(
         b_pass,
         question,
@@ -65,7 +64,7 @@ def run_funnel(
         {result.claim_id: result for result in a_results},
         cfg,
     )
-    gate_c_ms = _ms_since(c_start)
+    gate_c_ms = ms_since(c_start)
 
     locked = [claim for claim in b_pass if verdicts[claim.claim_id].status == "PASS"]
     locked_ids = {claim.claim_id for claim in locked}
@@ -96,10 +95,6 @@ def run_funnel(
         gate_b_ms=gate_b_ms,
         gate_c_ms=gate_c_ms,
     )
-
-
-def _ms_since(start: float) -> float:
-    return round((time.perf_counter() - start) * 1000.0, 3)
 
 
 def _gate_a(
