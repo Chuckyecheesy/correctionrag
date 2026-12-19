@@ -42,7 +42,8 @@ Every answer is a set of **atomic PEI claims**:
 ```
 Point          — one falsifiable assertion, in one sentence.
 Evidence       — a verbatim character-for-character quote plus the parent_id it came from.
-Interpretation — the licensed implication of that point for the user's question.
+Interpretation — states how the quoted excerpt proves the point and what that means
+for the user's question.
 ```
 
 A claim that cannot be reduced to these three fields is not emitted. A claim whose
@@ -988,8 +989,10 @@ NUMBER LAW
 - Never compute. Never derive a difference, a ratio, a growth rate or a total.
 
 INTERPRETATION LAW
-- `interpretation` is the licensed implication of the point for the user's question, in at
-  most 320 characters.
+- `interpretation` states how the quoted excerpt proves the `point` and what that proof
+  means for the user's question, in at most 320 characters.
+- It must point to what the quote says and how that supports the point. It is not a new
+  claim and not an extra explanation the quote does not support.
 - It may compress; it may not add. No new number, entity, date, comparison or causal verb.
 - Preserve modality exactly. "may", "suggests", "is associated with", "in mice",
   "in vitro", "under 40 mg" must survive into the interpretation. Never strengthen a hedge
