@@ -11,8 +11,8 @@ design rationale lives in `spec.md`; the condensed always-on rule set lives in
 
 An open-source, fully local RAG engine for open-weight models. It answers questions over
 a private corpus by emitting only **atomic PEI claims** — Point, Evidence (a verbatim
-quote plus its `parent_id`), Interpretation (how the quote proves the point for the
-user's question) — and only after a three-layer
+quote plus its `parent_id`), Interpretation (what the quote says and how it connects to
+the point, copying the source's numeric form) — and only after a three-layer
 neuro-symbolic funnel proves each claim against the source text.
 
 The design premise is uncomfortable but correct: an 8B model running at temperature 0
@@ -292,8 +292,9 @@ Each prompt carries a load-bearing law. Removing it is a product change:
   of the 0.45 gate.
 - **pei_drafter** — closed-world law, atomicity law, evidence law (verbatim quote, one
   parent per claim, 24–600 chars), number law (copy the source's numeric form, never
-  compute), interpretation law (state how the quote proves the point for the user's
-  question; preserve modality/negation/exception, no new atoms).
+  compute), interpretation law (name what the quote says and connect it to the point,
+  e.g. with "because" or "since"; do not restate the point; copy the source's numeric
+  form; preserve modality/negation/exception, no new atoms).
 - **critic_agent** — default verdict FAIL, full flaw-category taxonomy, `PASS` must carry
   `NONE`, critique ≤ 300 chars naming the defective phrase and the qualifying chunk text.
 

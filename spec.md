@@ -42,8 +42,9 @@ Every answer is a set of **atomic PEI claims**:
 ```
 Point          — one falsifiable assertion, in one sentence.
 Evidence       — a verbatim character-for-character quote plus the parent_id it came from.
-Interpretation — states how the quoted excerpt proves the point and what that means
-for the user's question.
+Interpretation — names what the quoted excerpt says and connects it to the point (for
+example with "because" or "since"), copying the source's numeric form. It must not
+just restate the point.
 ```
 
 A claim that cannot be reduced to these three fields is not emitted. A claim whose
@@ -989,10 +990,16 @@ NUMBER LAW
 - Never compute. Never derive a difference, a ratio, a growth rate or a total.
 
 INTERPRETATION LAW
-- `interpretation` states how the quoted excerpt proves the `point` and what that proof
-  means for the user's question, in at most 320 characters.
-- It must point to what the quote says and how that supports the point. It is not a new
-  claim and not an extra explanation the quote does not support.
+- `interpretation` names what the quoted excerpt says and connects it to the `point`, in
+  at most 320 characters.
+- State what the quote says, then link it to the point with a connector such as
+  "because" or "since": "<point> because the quote states <what the quote says>".
+- Do not restate the point. "The evidence confirms that <point>" is not an
+  interpretation: it repeats the point and says nothing about the quote.
+- Copy every number, percentage, year, currency amount, count and unit in `interpretation`
+  in the same form as the cited parent chunk. If the source writes "21 percent", write
+  "21 percent", never "21%".
+- It is not a new claim and not an extra explanation the quote does not support.
 - It may compress; it may not add. No new number, entity, date, comparison or causal verb.
 - Preserve modality exactly. "may", "suggests", "is associated with", "in mice",
   "in vitro", "under 40 mg" must survive into the interpretation. Never strengthen a hedge
@@ -1000,7 +1007,7 @@ INTERPRETATION LAW
 - Preserve negation and exception exactly. If the source says "except", "unless", "only",
   "not", "no longer" or "prior to", the interpretation must carry that qualifier.
 - If the interpretation would need a step of reasoning that the evidence does not state,
-  drop the interpretation to a plain restatement or omit the claim.
+  omit the claim.
 
 OUTPUT LAW
 - Emit at most $max_claims claims, and at most one claim per parent_id.
