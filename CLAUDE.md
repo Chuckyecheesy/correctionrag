@@ -197,7 +197,8 @@ Hosted APIs are forbidden in the request path. The only permitted endpoints are
 - Telemetry is measured, not estimated. `prompt_tokens_est` and `completion_tokens_est`
   hold the exact `prompt_eval_count` and `eval_count` from each Ollama response, summed by
   the node's `collect_usage` block. The `_ms` fields and `TraceEvent.elapsed_ms` are real
-  wall-clock readings. The token fields keep the `_est` suffix for wire compatibility;
+  monotonic `time.perf_counter` readings from `src/timing.py`. The token fields keep the
+  `_est` suffix for wire compatibility;
   describe them as exact counts, not estimates.
 - No hand-written JSON examples in prompts. A drifting example is a schema bug that no
   test can see.

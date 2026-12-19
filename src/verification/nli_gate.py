@@ -126,10 +126,11 @@ def _load_nli(preset: str) -> NliClassifier:
 def release_nli() -> None:
     """Drop the cached classifier; the next Gate B run reloads it.
 
-    Gate B is the only phase that needs it, and the critic that follows is the other 8B
+    Gate B is the only phase that needs it, and the drafter that follows is the other 8B
     model. Keeping ~0.6 GB of torch resident while it generates is wasted RAM on the 8 GB
-    CPU preset, so the funnel releases the classifier once its batch is scored
-    (spec.md §3.3). A reload costs one cold start, not a second copy.
+    CPU preset, so ``graph.build.release_torch_models`` releases the classifier before
+    every draft (spec.md §3.3). Gate B reloads it on the next verification. A reload
+    costs one cold start, not a second copy.
     """
     _load_nli.cache_clear()
     gc.collect()

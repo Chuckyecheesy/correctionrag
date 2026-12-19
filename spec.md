@@ -681,7 +681,7 @@ class Telemetry(StrictModel):
     llm_calls: int = 0
     prompt_tokens_est: int = 0      # exact: sum of prompt_eval_count over calls
     completion_tokens_est: int = 0  # exact: sum of eval_count over calls
-    gate_a_ms: float = 0.0          # wall time, summed over attempts
+    gate_a_ms: float = 0.0          # monotonic ms, summed over attempts
     gate_b_ms: float = 0.0          # NLI scoring only, excludes the cold NLI reload
     gate_c_ms: float = 0.0
     retrieval_ms: float = 0.0

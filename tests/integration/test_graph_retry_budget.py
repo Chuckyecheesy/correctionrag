@@ -550,6 +550,55 @@ def test_gate_timings_and_tokens_accumulate_over_retries(
     assert telemetry.total_ms > 0.0
 
 
+def test_gate_b_time_excludes_the_cold_nli_reload(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reload after ``release_torch_models`` sits outside ``gate_b_ms`` but inside
+    ``verify_claims``'s ``elapsed_ms``."""
+    nli = FakeNli()
+    loaded = False
+
+    def cold_load(_cfg: AppConfig) -> FakeNli:
+        nonlocal loaded
+        if not loaded:
+            loaded = True
+            timing.perf_counter()  # 0.5 s of model loading on the fake clock
+            timing.perf_counter()
+            timing.perf_counter()
+            timing.perf_counter()
+            timing.perf_counter()
+        return nli
+
+    transport = FakeTransport([draft_json()])
+    monkeypatch.setattr(nodes, "structured_call", transport)
+    monkeypatch.setattr(
+        critic_agent,
+        "structured_call",
+        FakeCritic(verdict_json("PASS", "NONE")),
+    )
+    monkeypatch.setattr(nli_gate, "get_nli", cold_load)
+    monkeypatch.setattr(timing, "perf_counter", FakeClock())
+    initial = RAGState(query=QUESTION, request_started_ms=100_000.0)
+
+    result = build_graph(
+        cfg, retriever=FakeRetriever([retrieval(make_parent())])
+    ).invoke(initial.model_dump())
+
+    telemetry = Telemetry.model_validate(field(result, "telemetry"))
+    events = [TraceEvent.model_validate(ev) for ev in field(result, "trace")]
+    (verify_event,) = [event for event in events if event.node == "verify_claims"]
+    # One fake-clock read per phase boundary: each gate takes 100 ms. The load advances
+    # the clock 500 ms before the Gate B timer starts, so it adds nothing to gate_b_ms.
+    assert loaded is True
+    assert telemetry.gate_a_ms == 100.0
+    assert telemetry.gate_b_ms == 100.0
+    assert telemetry.gate_c_ms == 100.0
+    assert verify_event.elapsed_ms == 1200.0
+    assert verify_event.elapsed_ms > (
+        telemetry.gate_a_ms + telemetry.gate_b_ms + telemetry.gate_c_ms
+    )
+
+
 def test_rewrite_query_and_safe_fallback_stamp_elapsed_ms(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

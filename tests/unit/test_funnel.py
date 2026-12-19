@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+import timing
 from config import AppConfig, load_preset
 from models import AtomicClaim, CriticVerdict, ParentChunk, VerificationOutcome
 from verification import critic_agent, nli_gate
@@ -172,6 +173,46 @@ def test_b_failure_never_reaches_the_critic(
     assert outcome.packets[0].evidence_missing is False
     assert critic.calls == []
     assert outcome.locked == []
+
+
+class FakeClock:
+    """Monotonic clock that advances 0.1 s on every reading."""
+
+    def __init__(self) -> None:
+        self.t = 100.0
+
+    def __call__(self) -> float:
+        self.t += 0.1
+        return self.t
+
+
+def test_gate_b_ms_excludes_the_cold_nli_reload(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preload before Gate B is outside its timed window."""
+    monkeypatch.setattr(timing, "perf_counter", FakeClock())
+    nli = FakeNli([PASS_NLI])
+    critic = FakeCritic([verdict_json("PASS", "NONE")])
+    loads: list[int] = []
+
+    def load(_cfg: AppConfig) -> FakeNli:
+        loads.append(len(loads))
+        if len(loads) == 1:
+            # Simulate a cold load: five clock reads, 500 ms, before scoring starts.
+            for _ in range(5):
+                timing.perf_counter()
+        return nli
+
+    monkeypatch.setattr(nli_gate, "get_nli", load)
+    monkeypatch.setattr(critic_agent, "structured_call", critic)
+    claim = make_claim("c01", QUOTE_MARGIN, "Margin improved by 3 points.")
+
+    outcome = run_funnel([claim], {P1: make_parent()}, QUESTION, cfg)
+
+    assert len(loads) == 2  # one preload, one cached hit inside score_claims
+    assert outcome.gate_a_ms == 100.0
+    assert outcome.gate_b_ms == 100.0
+    assert outcome.gate_c_ms == 100.0
 
 
 def test_empty_draft_touches_no_model(cfg: AppConfig, monkeypatch: pytest.MonkeyPatch) -> None:

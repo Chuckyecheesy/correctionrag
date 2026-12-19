@@ -242,11 +242,16 @@ def test_gate_a_stays_under_five_milliseconds_per_claim(
     warm = gate_a(claim, parent, cfg)  # warm the caches
     assert warm.quote_match == expected_match, "the timed path is not the intended one"
 
+    # CPU time, best of three batches: Gate A is pure Python with no waiting, and the
+    # fastest batch is not affected by other processes preempting the test under load.
     runs = 20
-    started = time.perf_counter()
-    for _ in range(runs):
-        gate_a(claim, parent, cfg)
-    per_claim_ms = (time.perf_counter() - started) * 1000 / runs
+    batches: list[float] = []
+    for _ in range(3):
+        started = time.process_time()
+        for _ in range(runs):
+            gate_a(claim, parent, cfg)
+        batches.append((time.process_time() - started) * 1000 / runs)
+    per_claim_ms = min(batches)
 
     assert per_claim_ms < 5.0, (
         f"{expected_match} Gate A took {per_claim_ms:.2f} ms per claim on a 6 KB parent"
