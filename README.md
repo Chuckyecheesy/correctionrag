@@ -37,23 +37,64 @@ Two consequences worth knowing before you install it:
 
 ## Project status
 
-**Alpha, and honest about it.** The design is complete and frozen in [`spec.md`](spec.md);
-the implementation is landing in gate order.
+**Alpha, but usable end to end.** The design is complete and frozen in [`spec.md`](spec.md),
+and the full pipeline runs locally on the `lite` CPU preset.
 
 | Area | State |
 |---|---|
 | Specification, operating manual, invariant checklist | ✅ complete (`spec.md`, `CLAUDE.md`, `.cursorrules`) |
 | Data contracts (pydantic v2), constants, config loading | ✅ complete (`src/models.py`, `src/constants.py`, `src/config.py`) |
-| Preset parity gate + test suite | ✅ complete (`scripts/check_config_parity.py`, 22 tests) |
-| Ingestion, retrieval, gates A/B/C, graph, LLM layer, CLI | 🚧 not implemented yet |
+| Ingestion, retrieval, gates A/B/C, graph, LLM layer | ✅ complete (`src/ingestion/`, `src/retrieval/`, `src/verification/`, `src/graph/`, `src/llm/`) |
+| CLI: `ingest`, `ask` (plain and `--json` trace) | ✅ complete (`src/cli.py`) |
+| Model download script | ✅ complete (`scripts/download_models.py`) |
+| Preset parity gate + unit/integration suite | ✅ complete (`scripts/check_config_parity.py`, `pytest -m "not model"`) |
+| Benchmark CLI (`pei-rag eval`) and benchmark modules | 🚧 not implemented yet |
 
-Nothing in the 🚧 rows is stubbed. The sections are specified, not faked — see the
-roadmap in [`spec.md §4`](spec.md) and the contract list in `spec.md §5`. Contributions
-that implement a specified section are the most useful thing you can send.
+Model-dependent release checks (`pytest -m model`) and the `full` GPU preset are run by a
+maintainer on the target hardware, not in CI. Contributions that add benchmark coverage
+and test cases are welcome.
 
 ---
 
-## Quickstart
+## Quickstart for users
+
+You need Python 3.11 or 3.12, [Ollama](https://ollama.com) running on your machine, and
+about 8 GB of RAM for the `lite` preset. The first run downloads several GB of models; all
+of them stay on disk and no request leaves your machine.
+
+```bash
+# 1. Clone the repo and install it in a virtual environment
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e .
+
+# 2. Download the lite models (Ollama pulls + Hugging Face cache + fastembed BM25)
+python scripts/download_models.py --preset lite
+
+# 3. Put your documents in ./data/raw (PDF, DOCX, HTML, MD or TXT)
+#    and build the index
+pei-rag ingest ./data/raw --preset lite
+
+# 4. Ask a question
+pei-rag ask "What was revenue growth in 2021?" --preset lite
+pei-rag ask "What was revenue growth in 2021?" --preset lite --json
+```
+
+Notes:
+
+- `--json` prints the full trace: the claims, each gate result, failure packets and timing.
+- To rebuild the index from scratch, run `pei-rag ingest ./data/raw --preset lite --wipe --yes`.
+- When no claim survives all three gates, the answer is the exact fallback string
+  `Insufficient verified evidence in the sources`. That is a normal, verified outcome.
+- The `lite` preset runs on CPU and takes tens of seconds to minutes per answer.
+- If you do not install the package (`pip install -e .`), run the same commands as
+  `PYTHONPATH=src python -m cli ...` from the repo root.
+
+`data/raw/` and `data/qdrant/` are git-ignored. Corpus content, model artefacts and
+benchmark outputs containing source text never enter the repository.
+
+---
+
+## Quickstart for developers
 
 Two install tracks, because the contracts and parity suite deliberately do not need torch.
 
@@ -73,19 +114,6 @@ pytest -m "not model"                   # CI suite
 pip install -e ".[dev]"
 make check        # parity + lint + strict types + tests
 ```
-
-**Once the runtime lands** (`src/cli.py`, gates, graph):
-
-```bash
-python scripts/download_models.py --preset lite    # ollama pulls + HF cache warm
-pei-rag ingest ./data/raw --preset lite            # build both Qdrant collections
-pei-rag ask "What was Q3 revenue growth?" --preset lite
-pei-rag ask "..." --preset lite --json             # full RAGTrace object
-pei-rag eval --dataset ragtruth --limit 150        # verifier-mode metrics
-```
-
-`data/raw/` and `data/qdrant/` are git-ignored. Corpus content, model artefacts and
-benchmark outputs containing source text never enter the repository.
 
 ---
 

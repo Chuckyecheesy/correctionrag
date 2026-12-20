@@ -78,6 +78,10 @@ py-modules = ["constants", "config", "models", "errors", "state", "cli"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# The prompt templates are data files, not modules: they must ship inside the wheel.
+prompts = ["*.md"]
+
 # ---------------------------------------------------------------------------- tooling
 
 [tool.pytest.ini_options]
