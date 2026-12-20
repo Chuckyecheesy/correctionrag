@@ -90,7 +90,10 @@ def make_claim(claim_id: str, quote: str, point: str) -> AtomicClaim:
             "claim_id": claim_id,
             "point": point,
             "evidence": [{"parent_id": P1, "exact_quote": quote}],
-            "interpretation": "The source reports this movement plainly.",
+            "interpretation": (
+                "The source states the figure moved across every region, "
+                "so the result was broad."
+            ),
         }
     )
 

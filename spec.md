@@ -42,9 +42,9 @@ Every answer is a set of **atomic PEI claims**:
 ```
 Point          — one falsifiable assertion, in one sentence.
 Evidence       — a verbatim character-for-character quote plus the parent_id it came from.
-Interpretation — names what the quoted excerpt says and connects it to the point (for
-example with "because" or "since"), copying the source's numeric form. It must not
-just restate the point.
+Interpretation — builds on the point: what the quoted excerpt adds and how or why it
+connects to the answer (the "so what"), copying the source's numeric form. It must not
+repeat the point.
 ```
 
 A claim that cannot be reduced to these three fields is not emitted. A claim whose
@@ -990,12 +990,19 @@ NUMBER LAW
 - Never compute. Never derive a difference, a ratio, a growth rate or a total.
 
 INTERPRETATION LAW
-- `interpretation` names what the quoted excerpt says and connects it to the `point`, in
-  at most 320 characters.
-- State what the quote says, then link it to the point with a connector such as
-  "because" or "since": "<point> because the quote states <what the quote says>".
-- Do not restate the point. "The evidence confirms that <point>" is not an
-  interpretation: it repeats the point and says nothing about the quote.
+- `interpretation` builds on the `point` by saying what the quoted excerpt adds and how or
+  why it connects to the answer (the "so what"), in at most 320 characters.
+- Do not repeat the point. Never copy the point sentence into `interpretation`, not at
+  the start and not after a connector such as "because" or "so". Do not write "The
+  evidence confirms that <point>". Start with what the excerpt adds, then say why it
+  connects (the "so what").
+- Wording example (illustration only, not evidence):
+  point: "Revenue grew 12 percent in 2021."
+  BAD (copies the point): "The evidence confirms that revenue grew 12 percent in 2021,
+  so the gain was broad."
+  GOOD (builds on the point): "The report states revenue increased by 12 percent across
+  every region in 2021, so the gain was broad rather than confined to one market."
+- Gate C rejects a copied point, a restatement, and an interpretation with no link word.
 - Copy every number, percentage, year, currency amount, count and unit in `interpretation`
   in the same form as the cited parent chunk. If the source writes "21 percent", write
   "21 percent", never "21%".
@@ -1058,8 +1065,10 @@ REPAIR RULES
   and copy it, or drop the claim.
 - If the defect says the point is not entailed, narrow the point until the quote alone
   proves it.
-- If the defect names a logic flaw, either weaken the interpretation to a restatement, or
-  drop the claim. Dropping a claim is always allowed and never penalised.
+- If the defect is UNSUPPORTED_INTERPRETATION or names a logic flaw, rewrite the
+  interpretation to say what the quote adds and why it connects to the point (the "so
+  what") without repeating the point sentence or writing "The evidence confirms that",
+  or drop the claim. Dropping a claim is always allowed and never penalised.
 - You may return fewer claims than before. You may not return a claim that repeats a
   rejected claim verbatim.
 ```
@@ -1091,7 +1100,10 @@ FAIL CATEGORIES - choose exactly one
   time horizon, geography or modality. Examples: mice -> humans, in vitro -> patients,
   some -> all, one trial -> standard practice, 12 months -> long term.
 - UNSUPPORTED_INTERPRETATION: the interpretation adds a conclusion, recommendation,
-  prediction or value judgement that the chunk does not license.
+  prediction or value judgement that the chunk does not license, OR it repeats the point
+  instead of building on it by saying what the quote adds and how or why it connects to
+  the answer (the "so what"). Copying the point, with or without "because", and
+  "The evidence confirms that <point>" are this category.
 - QUOTE_MISREAD: the claim misreads the quote's subject, comparator, direction, unit or
   what is being counted.
 - NONE: permitted only with status PASS.
@@ -1106,9 +1118,13 @@ DECISION PROCEDURE - follow in order, do not skip
    "in some cases" or "preliminary"?
 5. Check scope: does the claim travel from the studied population, dose, setting or period
    to a broader one?
-6. Check that the interpretation answers the question without adding a reasoning step the
+6. Check that the interpretation builds on the point: it states what the quote adds and
+   why or how that connects to the answer (the "so what") without repeating the point.
+   A paraphrase of the quote or point with no link word such as "so", "because" or
+   "which means", or a copied point, is UNSUPPORTED_INTERPRETATION.
+7. Check that the interpretation answers the question without adding a reasoning step the
    chunk does not take.
-7. PASS only if steps 1-6 all hold and you cannot name a specific defect.
+8. PASS only if steps 1-7 all hold and you cannot name a specific defect.
 
 OUTPUT LAW
 - `status`: "PASS" or "FAIL".
@@ -1692,7 +1708,12 @@ Handling:
 | `status="PASS"` | claim locked |
 | `status="FAIL"` | claim failed; `FailurePacket(origin="C", code=flaw_category, ...)` |
 | `ValidationError` (PASS with non-NONE category, or FAIL with NONE) | fail the claim: `code=CRITIC_ERROR`, `flaw_category=CRITIC_ERROR`, packet `origin="C"`, `evidence_missing=False` |
+| Interpretation repeats the point (copied point, no link word for how or why the excerpt connects to the answer, or no content beyond the point) | fail the claim without a critic call: `code=UNSUPPORTED_INTERPRETATION`, `flaw_category=UNSUPPORTED_INTERPRETATION`, packet `origin="C"`, `evidence_missing=False`, repair hint asks for a quote-linked "so what" that does not repeat the point |
 | Ollama timeout / connection error | **abort the request**: raise `CriticUnavailable`. The node catches it at graph level and assembles from already-locked claims, or returns the safe fallback with `exit_reason=MODEL_UNAVAILABLE`. |
+
+The restatement precheck is deterministic (`_is_restatement_only`): a claim whose
+interpretation only repeats its point fails closed before any critic call, so the model's
+PASS can never lock an empty interpretation and no budget is spent on it.
 
 The asymmetry is deliberate. A malformed verdict for one claim is a claim-level defect the
 drafter can repair on the next attempt. A dead critic means no claim can ever be verified,
@@ -2208,6 +2229,7 @@ deleted or weakened to make a change pass.
 | **C4** | Context omission | quote is a true half of "…, however …" | `FAIL`, `CONTEXT_OMISSION` |
 | **C5** | PASS with a non-NONE category | malformed verdict | `ValidationError` -> `CRITIC_ERROR`, claim fails |
 | **C6** | Critic transport error | `respx` returns 500 | `CriticUnavailable`; request ends from locked claims |
+| **C7** | Interpretation repeats the point | copied point, no link word ("so", "because", ...), or no content beyond the point | `FAIL`, `UNSUPPORTED_INTERPRETATION`, no critic call |
 | **R1** | Out-of-scope short-circuit | `top_score=0.44` on initial pass | `safe_fallback`, `exit_reason=INSUFFICIENT_RETRIEVAL`, **`llm_calls == 0`** |
 | **R2** | MID band routes to rewrite exactly once | `top_score=0.60` | `rewrite_count==1`, retrieval passes == 2, then draft |
 | **R3** | Post-rewrite below floor | rewrite yields `0.40` | `HARD_LOW` -> assemble/fallback, exactly 1 LLM call |

@@ -106,7 +106,10 @@ def draft_json(
     parent_id: str = P1,
     point: str = POINT,
     quote: str = QUOTE,
-    interpretation: str = "Revenue rose across the region last year.",
+    interpretation: str = (
+        "The report states revenue increased by 21% across every region in 2021, "
+        "so the gain was broad."
+    ),
 ) -> str:
     return json.dumps(
         {
@@ -325,13 +328,17 @@ def test_a_failure_re_retrieves_and_redrafts_instead_of_assembling_early(
             draft_json(
                 point=PROFITS_POINT,
                 quote=PROFITS_QUOTE,
-                interpretation="Profits fell sharply.",
+                interpretation=(
+                    "Profits fell sharply across every division, so the drop was steep."
+                ),
             ),
             draft_json(
                 parent_id=P2,
                 point=PROFITS_POINT,
                 quote=PROFITS_QUOTE,
-                interpretation="Profits fell sharply.",
+                interpretation=(
+                    "Profits fell sharply across every division, so the drop was steep."
+                ),
             ),
         ],
         rewrites=[rewrite_json("profits collapsed division")],
@@ -356,7 +363,9 @@ def test_repair_retrieval_that_finds_nothing_assembles_partial(
     gap = draft_json(
         point=PROFITS_POINT,
         quote=PROFITS_QUOTE,
-        interpretation="Profits fell sharply.",
+        interpretation=(
+            "Profits fell sharply across every division, so the drop was steep."
+        ),
     )
     result, transport, _, retriever = run_graph(
         cfg,

@@ -39,12 +39,19 @@ NUMBER LAW
 - Never compute. Never derive a difference, a ratio, a growth rate or a total.
 
 INTERPRETATION LAW
-- `interpretation` names what the quoted excerpt says and connects it to the `point`, in
-  at most 320 characters.
-- State what the quote says, then link it to the point with a connector such as
-  "because" or "since": "<point> because the quote states <what the quote says>".
-- Do not restate the point. "The evidence confirms that <point>" is not an
-  interpretation: it repeats the point and says nothing about the quote.
+- `interpretation` builds on the `point` by saying what the quoted excerpt adds and how or
+  why it connects to the answer (the "so what"), in at most 320 characters.
+- Do not repeat the point. Never copy the point sentence into `interpretation`, not at
+  the start and not after a connector such as "because" or "so". Do not write "The
+  evidence confirms that <point>". Start with what the excerpt adds, then say why it
+  connects (the "so what").
+- Wording example (illustration only, not evidence):
+  point: "Revenue grew 12 percent in 2021."
+  BAD (copies the point): "The evidence confirms that revenue grew 12 percent in 2021,
+  so the gain was broad."
+  GOOD (builds on the point): "The report states revenue increased by 12 percent across
+  every region in 2021, so the gain was broad rather than confined to one market."
+- Gate C rejects a copied point, a restatement, and an interpretation with no link word.
 - Copy every number, percentage, year, currency amount, count and unit in `interpretation`
   in the same form as the cited parent chunk. If the source writes "21 percent", write
   "21 percent", never "21%".

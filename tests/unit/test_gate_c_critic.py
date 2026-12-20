@@ -28,7 +28,10 @@ from verification.critic_agent import audit
 P1 = "p_000000000001"
 QUOTE = "Revenue grew 21% in 2021 across every region."
 POINT = "Revenue grew 21% in 2021."
-INTERPRETATION = "Revenue rose across the region last year."
+INTERPRETATION = (
+    "The quote states revenue increased by 21% across every region in 2021, "
+    "so the gain was broad."
+)
 PARENT_TEXT = (
     "Revenue grew 21% in 2021 across every region. However, costs rose faster than "
     "revenue in the same period, so margin fell by 2 points."
@@ -150,6 +153,119 @@ def test_c1_c4_flaw_becomes_a_c_packet(
 def test_pass_locks_without_a_packet(cfg: AppConfig, monkeypatch: pytest.MonkeyPatch) -> None:
     _, verdicts, packets = run_audit(monkeypatch, cfg, verdict_json("PASS", "NONE"))
 
+    assert verdicts["c01"].status == "PASS"
+    assert packets == []
+
+
+# -------------------------------------------------------------------------- C7
+
+
+def make_interpretation_claim(interpretation: str) -> AtomicClaim:
+    return AtomicClaim.model_validate(
+        {
+            "claim_id": "c01",
+            "point": POINT,
+            "evidence": [{"parent_id": P1, "exact_quote": QUOTE}],
+            "interpretation": interpretation,
+        }
+    )
+
+
+def test_c7_restatement_without_a_link_word_fails_without_a_critic_call(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A paraphrase with no link to the answer (the so what) spends no critic call."""
+    claim = make_interpretation_claim(
+        "The report states revenue increased by 21% across all regions in 2021."
+    )
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a restatement")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    verdict = verdicts["c01"]
+    assert verdict.status == "FAIL"
+    assert verdict.flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    (packet,) = packets
+    assert packet.origin == "C"
+    assert packet.code == "UNSUPPORTED_INTERPRETATION"
+    assert packet.repairable is True
+    assert "so what" in packet.repair_hint
+    assert "repeats the point" in packet.detail
+
+
+def test_c7_copied_evidence_wrapper_is_rejected(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim(
+        "The evidence confirms that revenue grew 21% in 2021."
+    )
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a copied point")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    assert verdicts["c01"].flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    assert [packet.code for packet in packets] == ["UNSUPPORTED_INTERPRETATION"]
+
+
+def test_c7_interpretation_with_no_content_beyond_the_point_is_a_restatement(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim("In 2021, revenue grew 21%.")
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a restatement")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    assert verdicts["c01"].flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    assert [packet.code for packet in packets] == ["UNSUPPORTED_INTERPRETATION"]
+
+
+def test_c7_copied_point_with_a_connector_is_still_a_restatement(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim(
+        "Revenue grew 21% in 2021 because the quote states revenue grew 21% in 2021 "
+        "across every region."
+    )
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a copied point")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    assert verdicts["c01"].flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    assert [packet.code for packet in packets] == ["UNSUPPORTED_INTERPRETATION"]
+
+
+def test_interpretation_that_builds_on_the_point_reaches_the_critic(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim(
+        "The quote states revenue increased by 21% across every region in 2021, "
+        "so the gain was broad."
+    )
+    fake, verdicts, packets = run_audit(
+        monkeypatch, cfg, verdict_json("PASS", "NONE"), claims=[claim]
+    )
+
+    assert len(fake.calls) == 1
     assert verdicts["c01"].status == "PASS"
     assert packets == []
 

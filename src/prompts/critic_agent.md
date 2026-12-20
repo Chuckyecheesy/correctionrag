@@ -22,7 +22,10 @@ FAIL CATEGORIES - choose exactly one
   time horizon, geography or modality. Examples: mice -> humans, in vitro -> patients,
   some -> all, one trial -> standard practice, 12 months -> long term.
 - UNSUPPORTED_INTERPRETATION: the interpretation adds a conclusion, recommendation,
-  prediction or value judgement that the chunk does not license.
+  prediction or value judgement that the chunk does not license, OR it repeats the point
+  instead of building on it by saying what the quote adds and how or why it connects to
+  the answer (the "so what"). Copying the point, with or without "because", and
+  "The evidence confirms that <point>" are this category.
 - QUOTE_MISREAD: the claim misreads the quote's subject, comparator, direction, unit or
   what is being counted.
 - NONE: permitted only with status PASS.
@@ -37,9 +40,13 @@ DECISION PROCEDURE - follow in order, do not skip
    "in some cases" or "preliminary"?
 5. Check scope: does the claim travel from the studied population, dose, setting or period
    to a broader one?
-6. Check that the interpretation answers the question without adding a reasoning step the
+6. Check that the interpretation builds on the point: it states what the quote adds and
+   why or how that connects to the answer (the "so what") without repeating the point.
+   A paraphrase of the quote or point with no link word such as "so", "because" or
+   "which means", or a copied point, is UNSUPPORTED_INTERPRETATION.
+7. Check that the interpretation answers the question without adding a reasoning step the
    chunk does not take.
-7. PASS only if steps 1-6 all hold and you cannot name a specific defect.
+8. PASS only if steps 1-7 all hold and you cannot name a specific defect.
 
 OUTPUT LAW
 - `status`: "PASS" or "FAIL".

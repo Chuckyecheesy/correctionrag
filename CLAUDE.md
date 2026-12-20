@@ -11,9 +11,10 @@ design rationale lives in `spec.md`; the condensed always-on rule set lives in
 
 An open-source, fully local RAG engine for open-weight models. It answers questions over
 a private corpus by emitting only **atomic PEI claims** — Point, Evidence (a verbatim
-quote plus its `parent_id`), Interpretation (what the quote says and how it connects to
-the point, copying the source's numeric form) — and only after a three-layer
-neuro-symbolic funnel proves each claim against the source text.
+quote plus its `parent_id`), Interpretation (builds on the point: what the quote adds and
+why it connects to the answer, the "so what", never a repeat of the point; copying the
+source's numeric form) — and only after a three-layer neuro-symbolic funnel proves each
+claim against the source text.
 
 The design premise is uncomfortable but correct: an 8B model running at temperature 0
 with a "do not hallucinate" instruction still hallucinates. Prompt engineering is not a
@@ -252,6 +253,7 @@ cases are mandatory (`spec.md §19.1` has the full matrix with IDs):
 | C2 | "in mice" → "in patients" | `FAIL`, `SCOPE_OVERREACH` |
 | C3/C4 | Negation flip / context omission | `FAIL`, `NEGATION_FLIP` / `CONTEXT_OMISSION` |
 | C5 | PASS with non-NONE category | `CRITIC_ERROR`, claim fails closed |
+| C7 | Interpretation repeats the point or has no link word | `FAIL`, `UNSUPPORTED_INTERPRETATION`, no critic call |
 | R1 | Out-of-scope short-circuit | fallback with `llm_calls == 0` |
 | R2/R3 | MID band rewrite once; post-rewrite floor | counts and exit reason |
 | G1 | `max_retries=2` termination | exactly 3 drafts, `retry_count==2`, one assembly |
@@ -293,10 +295,14 @@ Each prompt carries a load-bearing law. Removing it is a product change:
 - **pei_drafter** — closed-world law, atomicity law, evidence law (verbatim quote, one
   parent per claim, 24–600 chars), number law (copy the source's numeric form, never
   compute), interpretation law (name what the quote says and connect it to the point,
-  e.g. with "because" or "since"; do not restate the point; copy the source's numeric
-  form; preserve modality/negation/exception, no new atoms).
+  build on it with what the quote adds and why it connects, the "so what"; never repeat
+  the point; copy the source's numeric form; preserve modality/negation/exception, no new
+  atoms; includes one prose wording example of the required shape).
 - **critic_agent** — default verdict FAIL, full flaw-category taxonomy, `PASS` must carry
   `NONE`, critique ≤ 300 chars naming the defective phrase and the qualifying chunk text.
+  `UNSUPPORTED_INTERPRETATION` covers both unsupported additions and an interpretation
+  that repeats the point instead of building on it. Gate C also rejects a restatement or
+  one with no link word ("so", "because", ...) deterministically before any critic call.
 
 Evidence is always fenced and declared data:
 

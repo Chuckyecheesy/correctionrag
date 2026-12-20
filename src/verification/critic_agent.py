@@ -20,6 +20,7 @@ Verdicts are returned keyed by ``claim_id``: ``CriticVerdict`` deliberately carr
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from typing import TypeVar
 
@@ -40,7 +41,36 @@ from prompts import render
 
 REPAIR_HINT = "Rework the interpretation to remove the named flaw, or drop the claim."
 ERROR_HINT = "Re-draft the claim; the critic response was not a usable verdict."
+RESTATEMENT_HINT = (
+    'Rewrite the interpretation to say what the quote adds and why it connects to the '
+    'point (the "so what") without repeating the point, or drop the claim.'
+)
 
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_PUNCT_RE = re.compile(r"[^a-z0-9\s]+")
+# A link word shows how or why the excerpt connects to the answer (the "so what").
+_LINK_RE = re.compile(
+    r"\b(?:because|since|so|therefore|thus|hence|which|means|meaning|as a result)\b"
+)
+# Function words do not distinguish a point from a restatement of that point.
+_STOPWORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "for",
+        "from", "has", "have", "in", "into", "is", "it", "its", "of", "on", "or",
+        "percent", "percentage", "that", "the", "their", "this", "to", "was", "were",
+        "which", "with",
+    }
+)
+# Attribution words that turn a point into "the evidence confirms that <point>".
+_WRAPPER_WORDS = frozenset(
+    {
+        "confirms", "confirm", "demonstrates", "demonstrate", "document", "evidently",
+        "evidence", "excerpt", "indicates", "indicate", "passage", "plainly", "proves",
+        "prove", "quote", "reports", "report", "says", "show", "shows", "simply",
+        "source", "states", "state", "supports", "support", "text",
+        "verifies", "verify",
+    }
+)
 _T = TypeVar("_T")
 
 
@@ -65,6 +95,18 @@ def audit(
     for claim in claims:
         parent = _required(parents_by_id, claim.parent_id, "parent chunk")
         gate_a = _required(a_by_id, claim.claim_id, "Gate A result")
+        if _is_restatement_only(claim):
+            verdict = _restatement_verdict(claim)
+            packets.append(
+                _packet(
+                    claim,
+                    FlawCategory.UNSUPPORTED_INTERPRETATION.value,
+                    verdict.critique,
+                    RESTATEMENT_HINT,
+                )
+            )
+            verdicts[claim.claim_id] = verdict
+            continue
         try:
             verdict = structured_call(
                 role="critic",
@@ -104,6 +146,42 @@ def _user(
         interpretation=claim.interpretation,
         negation_flag=str(gate_a.negation_flag).lower(),
         negation_hits=", ".join(gate_a.negation_hits) if gate_a.negation_hits else "none",
+    )
+
+
+def _is_restatement_only(claim: AtomicClaim) -> bool:
+    """True when the interpretation repeats the point instead of building on it.
+
+    Deterministic, so a restatement fails closed without spending a critic call (spec.md
+    §11.4). Three shapes are rejected: an interpretation that copies the point (even with
+    a connector such as "because"), an interpretation with no link word that says how or
+    why the excerpt connects to the answer (the "so what"), and an interpretation whose
+    content words are all already in the point.
+    """
+    interpretation = " ".join(claim.interpretation.casefold().split())
+    point = " ".join(claim.point.casefold().split())
+    point_plain = " ".join(_PUNCT_RE.sub(" ", point).split())
+    interpretation_plain = " ".join(_PUNCT_RE.sub(" ", interpretation).split())
+    if len(point_plain) >= 12 and point_plain in interpretation_plain:
+        return True
+    if _LINK_RE.search(interpretation) is None:
+        return True
+    point_tokens = set(_WORD_RE.findall(point)) - _STOPWORDS
+    interpretation_tokens = (
+        set(_WORD_RE.findall(interpretation)) - _STOPWORDS - _WRAPPER_WORDS
+    )
+    return bool(interpretation_tokens) and interpretation_tokens <= point_tokens
+
+
+def _restatement_verdict(claim: AtomicClaim) -> CriticVerdict:
+    return CriticVerdict(
+        status="FAIL",
+        flaw_category=FlawCategory.UNSUPPORTED_INTERPRETATION,
+        critique=_clip(
+            f'Interpretation repeats the point: "{claim.point}". Say what the quote '
+            "adds and why it connects (the so what).",
+            300,
+        ),
     )
 
 
