@@ -177,6 +177,12 @@ Rules for tests:
   deterministically before any critic call.
 - Evidence is always fenced `<<<EVIDENCE ...>>>`/`<<<END ...>>>` and declared to be data.
   Any new prompt that embeds corpus text must do the same.
+- Failure triage is retrieval-first (spec §12.5). When Evidence (Gate A or B) fails while
+  the answer still sounds right, do not start by editing prompts. If the right parent is
+  missing from `RetrievalResult.parents`, measure Recall@K and fix retrieval first. If the
+  parent is in context but the quote is wrong, misses the sentence or drops a qualifier,
+  tighten chunking or the citation requirement, never the gate threshold. Edit prompt
+  wording only after retrieval and chunking are healthy.
 - Prompt changes require the prompt-regression suite; do not diff exact LLM output.
 
 ## Style and structure

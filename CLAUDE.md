@@ -318,6 +318,15 @@ Prompt injection is mitigated structurally, not by a classifier: injected text c
 produce a verbatim quote that entails its own conclusion, so it cannot pass A and B. This
 is another reason the gates must never become model judgement.
 
+Failure triage (spec §12.5) is retrieval-first. When Gate A or Gate B (Evidence) rejects a
+claim while the answer still sounds right, do not start by editing prompts. If the parent
+chunk that holds the answer is missing from `RetrievalResult.parents`, the failure is
+retrieval: measure Recall@K on the golden queries and fix retrieval before touching any
+prompt or gate threshold. If the right parent is in context but the quote is not verbatim,
+spans the wrong sentence, or drops a qualifier, tighten chunking (keep the supporting
+sentence and its qualifier in one child) or the drafter's citation requirement. Edit
+prompt wording only after those two steps are shown healthy.
+
 ---
 
 ## 10. Failure behaviour
