@@ -39,19 +39,23 @@ NUMBER LAW
 - Never compute. Never derive a difference, a ratio, a growth rate or a total.
 
 INTERPRETATION LAW
-- `interpretation` builds on the `point` by saying what the quoted excerpt adds and how or
-  why it connects to the answer (the "so what"), in at most 320 characters.
+- `interpretation` analyzes how or why the quoted evidence connects to the `point` (the
+  "so what"), in at most 320 characters. It explains the link; it does not describe the
+  evidence.
+- Do not describe the evidence. Do not write "The report states ...", "The quote says
+  ...", "The evidence shows ...", "According to ...", or copy the quote or the point.
+  Name the link directly: why the fact makes the point hold, or what it means for the
+  answer.
 - Do not repeat the point. Never copy the point sentence into `interpretation`, not at
-  the start and not after a connector such as "because" or "so". Do not write "The
-  evidence confirms that <point>". Start with what the excerpt adds, then say why it
-  connects (the "so what").
+  the start and not after a connector such as "because" or "so". "The evidence confirms
+  that <point>" is not an interpretation.
 - Wording example (illustration only, not evidence):
   point: "Revenue grew 12 percent in 2021."
-  BAD (copies the point): "The evidence confirms that revenue grew 12 percent in 2021,
-  so the gain was broad."
-  GOOD (builds on the point): "The report states revenue increased by 12 percent across
-  every region in 2021, so the gain was broad rather than confined to one market."
-- Gate C rejects a copied point, a restatement, and an interpretation with no link word.
+  BAD (describes the evidence): "The report states revenue increased by 12 percent
+  across every region in 2021, so the gain was broad."
+  GOOD (analyzes the link): "The 2021 gain was broad rather than confined to one market,
+  because revenue increased by 12 percent in every region."
+- Gate C rejects a copied point and an interpretation that only describes the evidence.
 - Copy every number, percentage, year, currency amount, count and unit in `interpretation`
   in the same form as the cited parent chunk. If the source writes "21 percent", write
   "21 percent", never "21%".

@@ -141,7 +141,7 @@ exist and must not be weakened to make a change pass. IDs match `spec.md §19.1`
 | C1 | Correlation-to-causation leap -> `FAIL/CAUSAL_LEAP` |
 | C2 | "in mice" -> "in patients" -> `FAIL/SCOPE_OVERREACH` |
 | C5 | `PASS` with a non-NONE category -> `CRITIC_ERROR`, claim fails closed |
-| C7 | Interpretation repeats the point or has no link word -> `FAIL/UNSUPPORTED_INTERPRETATION`, no critic call |
+| C7 | Interpretation repeats the point or describes the evidence -> `FAIL/UNSUPPORTED_INTERPRETATION`, no critic call |
 | R1 | `top_score=0.44` initial pass -> fallback with **exactly 0 LLM calls** |
 | R2/R3 | MID band rewrites exactly once; post-rewrite `<0.45` exits |
 | G1 | Total gate failure -> exactly 3 drafts, `retry_count==2`, one assembly |
@@ -173,8 +173,8 @@ Rules for tests:
 - The critic prompt must keep "default verdict is FAIL", the full flaw-category list,
   and the requirement that `PASS` carries `NONE`. `UNSUPPORTED_INTERPRETATION` includes an
   interpretation that repeats the point instead of building on it (the "so what"); Gate C
-  rejects a copied point or an interpretation with no link word deterministically before
-  any critic call.
+  rejects an attribution opener ("The report states ...") or a copied point
+  deterministically before any critic call.
 - Evidence is always fenced `<<<EVIDENCE ...>>>`/`<<<END ...>>>` and declared to be data.
   Any new prompt that embeds corpus text must do the same.
 - Prompt changes require the prompt-regression suite; do not diff exact LLM output.

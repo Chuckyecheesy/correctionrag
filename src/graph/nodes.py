@@ -259,30 +259,32 @@ def verify_claims(state: RAGState, cfg: AppConfig) -> dict[str, Any]:
         },
         elapsed_ms=ms_since(start),
     )
+    # Keyed by fingerprint, not the model id: drafter ids restart at c01 every attempt,
+    # so two different points can share an id. A locked claim's original verification
+    # must not be rewritten by a redraft; an entry for a point that was not locked is
+    # replaced by the retry's result for the same fingerprint.
+    locked_keys = {claim_fingerprint(claim) for claim in state.locked_claims}
     return {
-        # Keyed by fingerprint, not the model id: drafter ids restart at c01 every
-        # attempt, so two different points can share an id. Existing entries win, because
-        # a locked claim's original verification must not be rewritten by a redraft.
         "gate_a": {
             **{
                 claim_fingerprint(claim): result
                 for claim, result in zip(claims, outcome.gate_a, strict=True)
             },
-            **state.gate_a,
+            **{key: value for key, value in state.gate_a.items() if key in locked_keys},
         },
         "gate_b": {
             **{
                 claim_fingerprint(claim): result
                 for claim, result in zip(a_pass, outcome.gate_b, strict=True)
             },
-            **state.gate_b,
+            **{key: value for key, value in state.gate_b.items() if key in locked_keys},
         },
         "gate_c": {
             **{
                 claim_fingerprint(claim): verdict
                 for claim, verdict in zip(b_pass, outcome.gate_c, strict=True)
             },
-            **state.gate_c,
+            **{key: value for key, value in state.gate_c.items() if key in locked_keys},
         },
         "locked_claims": dedupe_by_fingerprint([*state.locked_claims, *outcome.locked]),
         "attempt_locked_count": len(outcome.locked),

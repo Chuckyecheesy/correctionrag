@@ -42,16 +42,13 @@ from prompts import render
 REPAIR_HINT = "Rework the interpretation to remove the named flaw, or drop the claim."
 ERROR_HINT = "Re-draft the claim; the critic response was not a usable verdict."
 RESTATEMENT_HINT = (
-    'Rewrite the interpretation to say what the quote adds and why it connects to the '
-    'point (the "so what") without repeating the point, or drop the claim.'
+    'Rewrite the interpretation to analyze how or why the evidence connects to the point '
+    '(the "so what") without describing the evidence or repeating the point, or drop the '
+    "claim."
 )
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _PUNCT_RE = re.compile(r"[^a-z0-9\s]+")
-# A link word shows how or why the excerpt connects to the answer (the "so what").
-_LINK_RE = re.compile(
-    r"\b(?:because|since|so|therefore|thus|hence|which|means|meaning|as a result)\b"
-)
 # Function words do not distinguish a point from a restatement of that point.
 _STOPWORDS = frozenset(
     {
@@ -70,6 +67,31 @@ _WRAPPER_WORDS = frozenset(
         "source", "states", "state", "supports", "support", "text",
         "verifies", "verify",
     }
+)
+# An interpretation that opens by reporting the source describes the evidence instead
+# of analyzing how or why it connects to the point.
+_ATTRIBUTION_PREFIXES = (
+    "the report states",
+    "the report says",
+    "the report notes",
+    "the quote states",
+    "the quote says",
+    "the quote shows",
+    "the evidence states",
+    "the evidence shows",
+    "the evidence says",
+    "the evidence confirms",
+    "the source states",
+    "the source says",
+    "the source notes",
+    "the document states",
+    "the document says",
+    "the text states",
+    "the text says",
+    "the passage states",
+    "it states that",
+    "it says that",
+    "according to",
 )
 _T = TypeVar("_T")
 
@@ -153,18 +175,18 @@ def _is_restatement_only(claim: AtomicClaim) -> bool:
     """True when the interpretation repeats the point instead of building on it.
 
     Deterministic, so a restatement fails closed without spending a critic call (spec.md
-    §11.4). Three shapes are rejected: an interpretation that copies the point (even with
-    a connector such as "because"), an interpretation with no link word that says how or
-    why the excerpt connects to the answer (the "so what"), and an interpretation whose
-    content words are all already in the point.
+    §11.4). Three shapes are rejected: an attribution opener that describes the evidence
+    ("The report states ...", "According to ..."), a copied point (even with a connector
+    such as "because"), and content words that are all already in the point. Whether the
+    remaining text analyzes the connection is the critic's judgement.
     """
     interpretation = " ".join(claim.interpretation.casefold().split())
     point = " ".join(claim.point.casefold().split())
+    if any(interpretation.startswith(prefix) for prefix in _ATTRIBUTION_PREFIXES):
+        return True
     point_plain = " ".join(_PUNCT_RE.sub(" ", point).split())
     interpretation_plain = " ".join(_PUNCT_RE.sub(" ", interpretation).split())
     if len(point_plain) >= 12 and point_plain in interpretation_plain:
-        return True
-    if _LINK_RE.search(interpretation) is None:
         return True
     point_tokens = set(_WORD_RE.findall(point)) - _STOPWORDS
     interpretation_tokens = (
@@ -178,8 +200,8 @@ def _restatement_verdict(claim: AtomicClaim) -> CriticVerdict:
         status="FAIL",
         flaw_category=FlawCategory.UNSUPPORTED_INTERPRETATION,
         critique=_clip(
-            f'Interpretation repeats the point: "{claim.point}". Say what the quote '
-            "adds and why it connects (the so what).",
+            f'Interpretation repeats the point or describes the evidence: "{claim.point}". '
+            "Analyze how or why the evidence connects to the point (the so what).",
             300,
         ),
     )

@@ -29,8 +29,8 @@ P1 = "p_000000000001"
 QUOTE = "Revenue grew 21% in 2021 across every region."
 POINT = "Revenue grew 21% in 2021."
 INTERPRETATION = (
-    "The quote states revenue increased by 21% across every region in 2021, "
-    "so the gain was broad."
+    "The 2021 gain was broad rather than confined to one market, "
+    "because revenue increased by 21% in every region."
 )
 PARENT_TEXT = (
     "Revenue grew 21% in 2021 across every region. However, costs rose faster than "
@@ -171,10 +171,10 @@ def make_interpretation_claim(interpretation: str) -> AtomicClaim:
     )
 
 
-def test_c7_restatement_without_a_link_word_fails_without_a_critic_call(
+def test_c7_evidence_description_opener_fails_without_a_critic_call(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A paraphrase with no link to the answer (the so what) spends no critic call."""
+    """An interpretation that opens by describing the evidence spends no critic call."""
     claim = make_interpretation_claim(
         "The report states revenue increased by 21% across all regions in 2021."
     )
@@ -196,6 +196,26 @@ def test_c7_restatement_without_a_link_word_fails_without_a_critic_call(
     assert packet.repairable is True
     assert "so what" in packet.repair_hint
     assert "repeats the point" in packet.detail
+
+
+def test_c7_interpretation_that_describes_the_evidence_is_rejected(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim(
+        "The report states revenue increased by 21% across every region in 2021, "
+        "so the gain was broad."
+    )
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a description of the evidence")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    assert verdicts["c01"].flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    assert [packet.code for packet in packets] == ["UNSUPPORTED_INTERPRETATION"]
 
 
 def test_c7_copied_evidence_wrapper_is_rejected(
@@ -258,8 +278,8 @@ def test_interpretation_that_builds_on_the_point_reaches_the_critic(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     claim = make_interpretation_claim(
-        "The quote states revenue increased by 21% across every region in 2021, "
-        "so the gain was broad."
+        "The 2021 gain was broad rather than confined to one market, "
+        "because revenue increased by 21% in every region."
     )
     fake, verdicts, packets = run_audit(
         monkeypatch, cfg, verdict_json("PASS", "NONE"), claims=[claim]

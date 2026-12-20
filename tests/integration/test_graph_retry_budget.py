@@ -107,8 +107,8 @@ def draft_json(
     point: str = POINT,
     quote: str = QUOTE,
     interpretation: str = (
-        "The report states revenue increased by 21% across every region in 2021, "
-        "so the gain was broad."
+        "The 2021 gain was broad rather than confined to one market, "
+        "because revenue increased by 21% in every region."
     ),
 ) -> str:
     return json.dumps(
@@ -403,6 +403,35 @@ def test_graph_records_the_route_and_assembly_in_the_trace(
     assert nodes_seen.count("verify_claims") == 3
     assert nodes_seen.count("repair_route") == 3
     assert nodes_seen.count("assemble") == 1
+
+
+def test_retry_replaces_the_gate_trace_for_the_same_point(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed attempt's verdict must not survive beside the claim that passed later."""
+    rejected = draft_json(interpretation=POINT)
+    accepted = draft_json(
+        interpretation=(
+            "The 2021 gain was broad rather than confined to one market, "
+            "because revenue increased by 21% in every region."
+        )
+    )
+    result, transport, critic, _ = run_graph(
+        cfg,
+        monkeypatch,
+        critic=verdict_json("PASS", "NONE"),
+        drafts=[rejected, accepted],
+    )
+
+    assert field(result, "exit_reason") == ExitReason.VERIFIED
+    assert field(result, "retry_count") == 1
+    assert len(transport.draft_calls()) == 2
+    assert len(critic.calls) == 1
+    gate_c = field(result, "gate_c")
+    assert len(gate_c) == 1
+    verdict = next(iter(gate_c.values()))
+    status = verdict["status"] if isinstance(verdict, dict) else verdict.status
+    assert status == "PASS"
 
 
 def test_torch_models_are_released_before_every_draft_and_no_rewrite(
