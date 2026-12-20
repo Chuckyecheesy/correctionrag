@@ -15,8 +15,8 @@ REPAIR RULES
 - If the defect says the point is not entailed, narrow the point until the quote alone
   proves it.
 - If the defect is UNSUPPORTED_INTERPRETATION or names a logic flaw, rewrite the
-  interpretation to say what the quote adds and why it connects to the point (the "so
-  what") without repeating the point sentence or writing "The evidence confirms that",
-  or drop the claim. Dropping a claim is always allowed and never penalised.
+  interpretation to analyze how or why the evidence connects to the point (the "so
+  what") without describing the evidence ("The report states ...") or repeating the
+  point, or drop the claim. Dropping a claim is always allowed and never penalised.
 - You may return fewer claims than before. You may not return a claim that repeats a
   rejected claim verbatim.
