@@ -1862,6 +1862,24 @@ Every row is a success from the caller's perspective: an `RAGResponse` with a no
 `answer`, an `exit_reason`, and the claim/telemetry payload. There is no code path where
 the engine raises to the user because the model was bad.
 
+### 12.5 Failure triage — retrieval, chunking, citation, prompts
+
+A plausible answer is not evidence. When Evidence (Gate A or Gate B) rejects a claim while
+the answer still sounds right, do not start by editing prompts. Triage in this order:
+
+1. **Check the contexts first.** If the parent chunk that contains the answer is missing
+   from `RetrievalResult.parents`, the failure is retrieval, not the drafter. Measure
+   Recall@K on the golden queries and fix retrieval before touching any prompt or gate
+   threshold. A prompt edit cannot recover a chunk that was never retrieved, and changing
+   prompts first hides the retrieval defect.
+2. **Then tighten chunking or the citation requirement.** If the right parent is in
+   context but the quote is not verbatim, spans the wrong sentence, or drops a qualifier,
+   fix the chunk boundary (keep the supporting sentence and its qualifier in the same
+   child) or the drafter's citation rule. Do not loosen gate thresholds to accept it.
+3. **Edit prompt wording only after steps 1 and 2 are shown healthy.**
+
+This is the per-query counterpart of the calibration order in §21.5.
+
 ---
 
 ## 13. LangGraph wiring
@@ -2558,7 +2576,8 @@ error — a noisy premise produces `NLI_NOT_ENTAILED` exactly like a bad paraphr
 
 1. **Retrieval first** (`rerank_low`, `rerank_high`, `score_window`). If a valid query exits
    `INSUFFICIENT_RETRIEVAL`, or a strong secondary parent is pruned by `SCORE_WINDOW`, the
-   problem is upstream of every gate and no gate threshold will fix it.
+   problem is upstream of every gate and no gate threshold will fix it. Check Recall@K
+   before editing prompts (per-query triage order in §12.5).
 2. **Gate A quote bounds second** (`quote_min_chars`, `quote_max_chars`). Lower
    `quote_min_chars` (`24 → 12–16`) only when short atomic facts fail length checks; lower
    `quote_max_chars` (`600 → 500`) when broad paragraph quotes pass Gate A
