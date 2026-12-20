@@ -34,7 +34,9 @@ class Document(StrictModel):
     title: str
     source_path: str
     sections: list[Section]
-    source_url: str | None = None  # http(s) URL when ingested from a saved page snapshot
+    source_url: str | None = None  # final http(s) URL of a saved page snapshot
+    requested_url: str | None = None  # URL the operator asked to ingest
+    previous_source_urls: list[str] = Field(default_factory=list)  # old redirect targets
 
 
 class ParentChunk(StrictModel):
@@ -46,6 +48,7 @@ class ParentChunk(StrictModel):
     token_count: int
     ordinal: int
     source_url: str | None = None  # copied from Document; rendered as the Sources link
+    requested_url: str | None = None  # copied from Document; tracks the source URL
 
 
 class ChildChunk(StrictModel):

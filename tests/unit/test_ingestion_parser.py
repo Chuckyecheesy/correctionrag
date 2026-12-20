@@ -127,13 +127,37 @@ def test_source_sidecar_attaches_source_url(tmp_path: Path) -> None:
     document = parse_file(path)
 
     assert document.source_url == "https://docs.example.com/retention"
+    assert document.requested_url == "https://docs.example.com/retention"
+    assert document.previous_source_urls == []
     assert document.title == "Retention Policy"
+
+
+def test_source_sidecar_tracks_requested_and_previous_redirect_urls(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "policy.html",
+        "<h1>Retention Policy</h1><p>Deleted records are kept for 21 days.</p>",
+    )
+    path.with_suffix(".source.json").write_text(
+        '{"source_url": "https://docs.example.com/new", '
+        '"requested_url": "http://docs.example.com/start", '
+        '"previous_source_urls": ["https://docs.example.com/old"]}',
+        encoding="utf-8",
+    )
+
+    document = parse_file(path)
+
+    assert document.source_url == "https://docs.example.com/new"
+    assert document.requested_url == "http://docs.example.com/start"
+    assert document.previous_source_urls == ["https://docs.example.com/old"]
 
 
 def test_local_files_have_no_source_url(tmp_path: Path) -> None:
     document = parse_file(write(tmp_path, "memo.md", "# Memo\n\nBody text.\n"))
 
     assert document.source_url is None
+    assert document.requested_url is None
+    assert document.previous_source_urls == []
 
 
 @pytest.mark.parametrize(
@@ -142,6 +166,8 @@ def test_local_files_have_no_source_url(tmp_path: Path) -> None:
         "not json",
         '{"source_url": "file:///etc/passwd"}',
         '{"source_url": 3}',
+        '{"source_url": "https://example.com", "requested_url": "file:///etc/passwd"}',
+        '{"source_url": "https://example.com", "previous_source_urls": "nope"}',
         "[]",
     ],
 )

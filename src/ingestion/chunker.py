@@ -180,6 +180,7 @@ def build_parents(
                     token_count=span.token_count,
                     ordinal=ordinal,
                     source_url=document.source_url,
+                    requested_url=document.requested_url,
                 )
             )
     return parents

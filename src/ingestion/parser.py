@@ -54,21 +54,35 @@ def _is_http_url(url: str) -> bool:
     return parts.scheme in {"http", "https"} and bool(parts.netloc)
 
 
-def _source_url_for(path: Path) -> str | None:
-    """Read ``source_url`` from the sidecar when present; malformed metadata fails closed."""
+def _source_metadata_for(path: Path) -> tuple[str | None, str | None, list[str]]:
+    """Read ``source_url``, ``requested_url`` and old targets; malformed metadata fails."""
     sidecar = source_sidecar_for(path)
     if not sidecar.is_file():
-        return None
+        return None, None, []
     try:
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise IngestionError(f"cannot read source metadata {sidecar}: {exc}") from exc
-    url = payload.get("source_url") if isinstance(payload, dict) else None
-    if not isinstance(url, str) or not _is_http_url(url):
+    if not isinstance(payload, dict):
+        raise IngestionError(f"source metadata {sidecar} must be a JSON object")
+    source_url = payload.get("source_url")
+    if not isinstance(source_url, str) or not _is_http_url(source_url):
         raise IngestionError(
             f"source metadata {sidecar} must hold an http(s) source_url"
         )
-    return url
+    requested_url = payload.get("requested_url", source_url)
+    if not isinstance(requested_url, str) or not _is_http_url(requested_url):
+        raise IngestionError(
+            f"source metadata {sidecar} must hold an http(s) requested_url"
+        )
+    previous = payload.get("previous_source_urls", [])
+    if not isinstance(previous, list) or not all(
+        isinstance(url, str) and _is_http_url(url) for url in previous
+    ):
+        raise IngestionError(
+            f"source metadata {sidecar} previous_source_urls must be http(s) URLs"
+        )
+    return source_url, requested_url, list(previous)
 
 
 def parse_file(path: Path) -> Document:
@@ -102,12 +116,15 @@ def parse_file(path: Path) -> Document:
         raise IngestionError(f"no extractable text in {path}")
 
     title = sections[0].heading_path[-1] if sections[0].heading_path else stem
+    source_url, requested_url, previous_source_urls = _source_metadata_for(path)
     return Document(
         doc_id=doc_id_for(path),
         title=title,
         source_path=str(path),
         sections=sections,
-        source_url=_source_url_for(path),
+        source_url=source_url,
+        requested_url=requested_url,
+        previous_source_urls=previous_source_urls,
     )
 
 

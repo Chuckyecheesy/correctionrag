@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import quote
 
@@ -63,6 +65,7 @@ class MemoryIndexer:
         self.parents: dict[str, ParentRecord] = {}
         self.children: dict[str, ChildRecord] = {}
         self.deleted_urls: list[str] = []
+        self.deleted_calls: list[tuple[str, tuple[str, ...], str | None]] = []
 
     def ensure_collections(self) -> None:
         return None
@@ -71,12 +74,24 @@ class MemoryIndexer:
         self.parents.clear()
         self.children.clear()
 
-    def delete_url_source(self, source_url: str) -> None:
+    def delete_url_source(
+        self,
+        source_url: str,
+        *,
+        previous_source_urls: Sequence[str] = (),
+        requested_url: str | None = None,
+    ) -> None:
         self.deleted_urls.append(source_url)
+        self.deleted_calls.append((source_url, tuple(previous_source_urls), requested_url))
+        targets = {source_url, *previous_source_urls}
         stale = {
             parent_id
             for parent_id, record in self.parents.items()
-            if record.parent.source_url == source_url
+            if record.parent.source_url in targets
+            or (
+                requested_url is not None
+                and record.parent.requested_url == requested_url
+            )
         }
         for parent_id in stale:
             del self.parents[parent_id]
@@ -234,3 +249,47 @@ def test_reingesting_changed_url_replaces_old_chunks_without_wipe(
         remaining.parent_id
     }
     assert indexer.deleted_urls == [FINAL_URL, FINAL_URL]
+
+
+def test_reingesting_when_redirect_target_changes_replaces_old_source_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quote_v2 = "Deleted records remain recoverable for 30 days before permanent removal."
+    old_final = "https://docs.example.com/v1"
+    new_final = "https://docs.example.com/v2"
+    current = {"html": PAGE, "final": old_final}
+
+    def fake_urlopen(request: object, timeout: float) -> FakeResponse:
+        del request, timeout
+        return FakeResponse(current["html"].encode("utf-8"), current["final"])
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+
+    fetch_url(REQUESTED_URL, tmp_path)
+    indexer = _ingest(tmp_path, cfg)
+    old_parent = next(iter(indexer.parents.values())).parent
+    assert old_parent.source_url == old_final
+    assert old_parent.requested_url == REQUESTED_URL
+
+    current["html"] = PAGE.replace(QUOTE, quote_v2)
+    current["final"] = new_final
+    snapshot = fetch_url(REQUESTED_URL, tmp_path)
+    metadata = json.loads(
+        snapshot.with_suffix(".source.json").read_text(encoding="utf-8")
+    )
+    assert metadata["source_url"] == new_final
+    assert metadata["requested_url"] == REQUESTED_URL
+    assert metadata["previous_source_urls"] == [old_final]
+
+    indexer = _ingest(tmp_path, cfg, indexer)
+
+    assert len(indexer.parents) == 1
+    remaining = next(iter(indexer.parents.values())).parent
+    assert remaining.parent_id != old_parent.parent_id
+    assert remaining.source_url == new_final
+    assert remaining.requested_url == REQUESTED_URL
+    assert quote_v2 in remaining.text
+    assert QUOTE not in remaining.text
+    assert indexer.deleted_calls[-1] == (new_final, (old_final,), REQUESTED_URL)
+    assert indexer.deleted_urls == [old_final, new_final]

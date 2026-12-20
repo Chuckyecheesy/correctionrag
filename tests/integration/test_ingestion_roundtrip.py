@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -59,8 +60,14 @@ class MemoryIndexer:
         for record in records:
             self.parents[record.parent.parent_id] = record
 
-    def delete_url_source(self, source_url: str) -> None:
-        del source_url
+    def delete_url_source(
+        self,
+        source_url: str,
+        *,
+        previous_source_urls: Iterable[str] = (),
+        requested_url: str | None = None,
+    ) -> None:
+        del source_url, previous_source_urls, requested_url
 
     def recreate(self) -> None:
         self.parents.clear()

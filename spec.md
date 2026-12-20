@@ -413,7 +413,9 @@ class Document(StrictModel):
     title: str
     source_path: str
     sections: list[Section]
-    source_url: str | None = None     # http(s) URL for a saved page snapshot
+    source_url: str | None = None     # final http(s) URL of a saved page snapshot
+    requested_url: str | None = None  # URL the operator asked to ingest
+    previous_source_urls: list[str] = Field(default_factory=list)  # old redirect targets
 
 
 class ParentChunk(StrictModel):
@@ -425,6 +427,7 @@ class ParentChunk(StrictModel):
     token_count: int
     ordinal: int
     source_url: str | None = None     # copied from Document; rendered as Sources link
+    requested_url: str | None = None  # copied from Document; tracks the source across redirects
 
 
 class ChildChunk(StrictModel):
@@ -1216,7 +1219,7 @@ Two collections in local Qdrant:
 | Collection | Vectors | Payload |
 |---|---|---|
 | `pei_children` | `dense` (1024, Cosine) + `sparse` (sparse vector, `Modifier.IDF`) | `child_id`, `parent_id`, `doc_id`, `text`, `ordinal` |
-| `pei_parents` | `dense` (1024, Cosine) | `parent_id`, `doc_id`, `title`, `heading_path`, `text`, `token_count`, `ordinal`, `source_url` (optional) |
+| `pei_parents` | `dense` (1024, Cosine) | `parent_id`, `doc_id`, `title`, `heading_path`, `text`, `token_count`, `ordinal`, `source_url` (optional), `requested_url` (optional) |
 
 Parents are stored with a dense vector so that `retrieve(ids=[...])` returns the verbatim
 text in one round trip, and so that a future parent-level semantic pass needs no migration.
@@ -1251,18 +1254,25 @@ happens inside the `ingest` command and nowhere else:
   `IngestionError`; no partial snapshot is ingested.
 - `src/ingestion/url_source.py::fetch_url` saves the decoded page under
   `<raw_dir>/urls/<host>_<sha12(url)>.html` and writes a sidecar
-  `<name>.source.json` holding `source_url` (the final URL after redirects).
-- `parse_file` reads the sidecar into `Document.source_url`; the chunker copies it onto
-  every `ParentChunk`; the parent payload in Qdrant stores it. A malformed sidecar fails
-  closed with `IngestionError`. Local files with no sidecar have `source_url = None`.
+  `<name>.source.json` holding `source_url` (the final URL after redirects),
+  `requested_url` (the URL passed to `--url`, which names the snapshot file) and
+  `previous_source_urls` (old redirect targets carried forward from the replaced
+  sidecar, excluding the new `source_url`).
+- `parse_file` reads the sidecar into `Document.source_url`, `requested_url` and
+  `previous_source_urls`; the chunker copies `source_url` and `requested_url` onto every
+  `ParentChunk`; the parent payload in Qdrant stores both. A malformed sidecar fails
+  closed with `IngestionError`. Local files with no sidecar have `source_url = None`,
+  `requested_url = None` and `previous_source_urls = []`.
 - Gates A, B and C verify the quote against the stored snapshot's text. The live page is
   never consulted at answer time, so a page edit cannot change a verified answer in place.
-- Re-ingesting a URL source replaces that URL's previous chunks automatically. Before
-  upserting a freshly parsed snapshot, ingestion calls `Indexer.delete_url_source(source_url)`
-  for every URL source in the batch: it finds existing parent ids whose payload carries
-  that `source_url`, then deletes those parents and their children (by `parent_id`) from
-  both collections. Old snapshot chunks therefore do not stay next to new ones without
-  `--wipe`. Chunks from other URLs and local files are untouched. New embeddings are
+- Re-ingesting a URL source replaces that URL's previous chunks automatically, including
+  when the redirect target changes. Before upserting a freshly parsed snapshot, ingestion
+  calls `Indexer.delete_url_source(source_url, previous_source_urls=...,
+  requested_url=...)`: it finds existing parent ids whose payload `source_url` is the new
+  URL or one of the previous targets, or whose `requested_url` equals the operator's
+  URL, then deletes those parents and their children (by `parent_id`) from both
+  collections. Old snapshot chunks therefore do not stay next to new ones without
+  `--wipe`; chunks from other URLs and local files are untouched. New embeddings are
   computed before the delete, so an encoder failure leaves the previous index intact.
   With `--wipe --yes` both collections are dropped and the targeted delete is skipped.
   To refresh a page, re-run `ingest --url`; no `--wipe` is required.

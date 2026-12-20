@@ -55,6 +55,34 @@ def _decode(body: bytes, charset: str | None) -> str:
         return body.decode("utf-8", errors="replace")
 
 
+def _existing_source_urls(sidecar: Path) -> list[str]:
+    """Old source URLs recorded by the snapshot being replaced (redirect history)."""
+    if not sidecar.is_file():
+        return []
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    found: list[object] = []
+    previous = payload.get("previous_source_urls")
+    if isinstance(previous, list):
+        found.extend(previous)
+    found.append(payload.get("source_url"))
+    urls: list[str] = []
+    for item in found:
+        if not isinstance(item, str):
+            continue
+        try:
+            cleaned = validate_source_url(item)
+        except IngestionError:
+            continue
+        if cleaned not in urls:
+            urls.append(cleaned)
+    return urls
+
+
 def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> Path:
     """Fetch one HTML page and store its snapshot plus source-URL sidecar.
 
@@ -83,12 +111,19 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
     final_url = validate_source_url(final_url)
 
     snapshot = snapshot_path_for(url, raw_dir)
+    sidecar = source_sidecar_for(snapshot)
+    previous_source_urls = [
+        old for old in _existing_source_urls(sidecar) if old != final_url
+    ]
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     snapshot.write_text(_decode(body, charset), encoding="utf-8")
-    sidecar = source_sidecar_for(snapshot)
     sidecar.write_text(
         json.dumps(
-            {"source_url": final_url, "requested_url": url},
+            {
+                "source_url": final_url,
+                "requested_url": url,
+                "previous_source_urls": previous_source_urls,
+            },
             ensure_ascii=False,
             indent=2,
         )

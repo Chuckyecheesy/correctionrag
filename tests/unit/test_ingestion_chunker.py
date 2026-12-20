@@ -60,14 +60,16 @@ def test_children_overlap_and_advance() -> None:
 def test_parents_inherit_the_document_source_url() -> None:
     cfg: AppConfig = load_preset("lite")
     url = "https://docs.example.com/retention"
+    requested = "http://docs.example.com/start"
     document = make_document((["Results"], many_sentences(60))).model_copy(
-        update={"source_url": url}
+        update={"source_url": url, "requested_url": requested}
     )
 
     parents, _ = chunk_document(document, WordCounter(), cfg)
 
     assert parents
     assert {parent.source_url for parent in parents} == {url}
+    assert {parent.requested_url for parent in parents} == {requested}
 
 
 def test_parents_never_cross_a_section_boundary() -> None:

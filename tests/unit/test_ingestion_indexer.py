@@ -11,15 +11,27 @@ from models import ChildChunk, ParentChunk
 
 URL_A = "https://docs.example.com/a"
 URL_B = "https://docs.example.com/b"
+URL_REQ = "http://docs.example.com/start"
+URL_OLD = "https://docs.example.com/v1"
+URL_NEW = "https://docs.example.com/v2"
+URL_TRACKED = "https://docs.example.com/tracked"
+URL_OTHER = "https://docs.example.com/other"
+URL_OTHER_REQ = "http://docs.example.com/other-start"
 P_A = "p_00000000000a"
 P_B = "p_00000000000b"
 P_LOCAL = "p_00000000000c"
+P_TRACKED = "p_00000000000d"
+P_OTHER = "p_00000000000e"
 C_A = "c_00000000000a"
 C_B = "c_00000000000b"
 C_LOCAL = "c_00000000000c"
+C_TRACKED = "c_00000000000d"
+C_OTHER = "c_00000000000e"
 
 
-def make_parent(parent_id: str, source_url: str | None) -> ParentChunk:
+def make_parent(
+    parent_id: str, source_url: str | None, requested_url: str | None = None
+) -> ParentChunk:
     return ParentChunk(
         parent_id=parent_id,
         doc_id="d_0123456789ab",
@@ -29,6 +41,7 @@ def make_parent(parent_id: str, source_url: str | None) -> ParentChunk:
         token_count=20,
         ordinal=0,
         source_url=source_url,
+        requested_url=requested_url,
     )
 
 
@@ -85,3 +98,40 @@ def test_delete_url_source_removes_only_that_urls_chunks() -> None:
     indexer.delete_url_source("https://docs.example.com/missing")
     assert _payload_ids(client, parents_collection, parent_key) == {P_B, P_LOCAL}
     assert _payload_ids(client, children_collection, child_key) == {C_B, C_LOCAL}
+
+
+def test_delete_url_source_covers_previous_redirect_target_and_requested_url() -> None:
+    """A redirect change leaves the old target's chunks under the requested URL."""
+    cfg = load_preset("lite")
+    client = QdrantClient(":memory:")
+    indexer = QdrantIndexer(cfg, client=client)
+    indexer.ensure_collections()
+    dense = [1.0] + [0.0] * (cfg.models.embedder.dense_dim - 1)
+    parents = [
+        make_parent(P_A, URL_OLD),  # old redirect target, no requested_url stored
+        make_parent(P_TRACKED, URL_TRACKED, URL_REQ),  # same requested URL
+        make_parent(P_OTHER, URL_OTHER, URL_OTHER_REQ),
+        make_parent(P_LOCAL, None),
+    ]
+    children = [
+        make_child(C_A, P_A),
+        make_child(C_TRACKED, P_TRACKED),
+        make_child(C_OTHER, P_OTHER),
+        make_child(C_LOCAL, P_LOCAL),
+    ]
+    indexer.upsert_parents([ParentRecord(parent=p, dense=dense) for p in parents])
+    indexer.upsert_children(
+        [
+            ChildRecord(child=c, dense=dense, sparse=Sparse(indices=[1], values=[1.0]))
+            for c in children
+        ]
+    )
+
+    indexer.delete_url_source(
+        URL_NEW, previous_source_urls=(URL_OLD,), requested_url=URL_REQ
+    )
+
+    parents_collection = cfg.paths.collection_parents
+    children_collection = cfg.paths.collection_children
+    assert _payload_ids(client, parents_collection, "parent_id") == {P_OTHER, P_LOCAL}
+    assert _payload_ids(client, children_collection, "child_id") == {C_OTHER, C_LOCAL}

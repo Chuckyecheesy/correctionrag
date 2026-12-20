@@ -77,6 +77,8 @@ def test_fetch_url_saves_snapshot_and_source_sidecar(
     sidecar = snapshot.with_suffix(".source.json")
     metadata = json.loads(sidecar.read_text(encoding="utf-8"))
     assert metadata["source_url"] == final
+    assert metadata["requested_url"] == requested
+    assert metadata["previous_source_urls"] == []
     assert parse_file(snapshot).source_url == final
 
 

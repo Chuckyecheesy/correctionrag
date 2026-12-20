@@ -88,8 +88,8 @@ Notes:
   against that saved snapshot, and the answer's Sources section shows the URL as a
   clickable link with a text fragment that highlights the quoted text in supporting
   browsers when the live page still contains it. Re-ingesting the same URL with `--url`
-  replaces that page's old chunks automatically; no `--wipe` is needed. Later
-  `pei-rag ask` runs never touch the network.
+  replaces that page's old chunks automatically, even when its redirect target changed;
+  no `--wipe` is needed. Later `pei-rag ask` runs never touch the network.
 - When no claim survives all three gates, the answer is the exact fallback string
   `Insufficient verified evidence in the sources`. That is a normal, verified outcome.
 - The `lite` preset runs on CPU and takes tens of seconds to minutes per answer.

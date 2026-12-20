@@ -61,12 +61,18 @@ def ingest_directory(
     parents: list[ParentChunk] = []
     children: list[ChildChunk] = []
     documents = 0
-    url_sources: set[str] = set()
+    url_deletions: list[tuple[str, tuple[str, ...], str | None]] = []
     for path in files:
         document = parse_file(path)
         document_parents, document_children = chunk_document(document, counter, cfg)
         if document.source_url is not None:
-            url_sources.add(document.source_url)
+            deletion = (
+                document.source_url,
+                tuple(document.previous_source_urls),
+                document.requested_url,
+            )
+            if deletion not in url_deletions:
+                url_deletions.append(deletion)
         if not document_parents:
             continue
         documents += 1
@@ -103,8 +109,12 @@ def ingest_directory(
     # new ones; embeddings are already built, so an encoder failure leaves the old index
     # intact. With --wipe both collections are empty, so the targeted delete is unnecessary.
     if not wipe:
-        for source_url in sorted(url_sources):
-            indexer.delete_url_source(source_url)
+        for source_url, previous_source_urls, requested_url in url_deletions:
+            indexer.delete_url_source(
+                source_url,
+                previous_source_urls=previous_source_urls,
+                requested_url=requested_url,
+            )
 
     indexer.upsert_parents(
         [

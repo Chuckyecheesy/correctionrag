@@ -10,6 +10,7 @@ only reachable through ``recreate``, which the CLI gates behind ``--wipe --yes``
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 from config import AppConfig
@@ -25,7 +26,13 @@ class Indexer(Protocol):
 
     def upsert_parents(self, records: list[ParentRecord]) -> None: ...
 
-    def delete_url_source(self, source_url: str) -> None: ...
+    def delete_url_source(
+        self,
+        source_url: str,
+        *,
+        previous_source_urls: Iterable[str] = (),
+        requested_url: str | None = None,
+    ) -> None: ...
 
     def recreate(self) -> None: ...
 
@@ -120,25 +127,39 @@ class QdrantIndexer:
             wait=True,
         )
 
-    def delete_url_source(self, source_url: str) -> None:
-        """Delete every parent and child ingested from ``source_url`` (spec.md §8.4).
+    def delete_url_source(
+        self,
+        source_url: str,
+        *,
+        previous_source_urls: Iterable[str] = (),
+        requested_url: str | None = None,
+    ) -> None:
+        """Delete every parent and child ingested from one URL source (spec.md §8.4).
 
-        Parents carry ``source_url`` in their payload; deleting their ids from both
-        collections also removes children created before children stored a source URL.
-        Called before upserting a refreshed snapshot so old chunks cannot stay alongside
-        the new ones without a full ``--wipe``.
+        Matches the new ``source_url``, every previous redirect target recorded in the
+        snapshot, and parents whose ``requested_url`` equals the URL the operator asked
+        for. Deleting those parent ids from both collections also removes children
+        created before children stored a source URL. Called before upserting a refreshed
+        snapshot so old chunks cannot stay alongside the new ones without a full
+        ``--wipe``.
         """
         client = self._get_client()
         models = qdrant_models()
         parents = self._cfg.paths.collection_parents
         children = self._cfg.paths.collection_children
-        lookup = models.Filter(
-            must=[
+        targets = list(dict.fromkeys([source_url, *previous_source_urls]))
+        conditions = [
+            models.FieldCondition(
+                key="source_url", match=models.MatchAny(any=targets)
+            )
+        ]
+        if requested_url is not None:
+            conditions.append(
                 models.FieldCondition(
-                    key="source_url", match=models.MatchValue(value=source_url)
+                    key="requested_url", match=models.MatchValue(value=requested_url)
                 )
-            ]
-        )
+            )
+        lookup = models.Filter(should=conditions)
         parent_ids: list[str] = []
         offset: Any = None
         while True:
@@ -187,6 +208,7 @@ class QdrantIndexer:
                     "token_count": record.parent.token_count,
                     "ordinal": record.parent.ordinal,
                     "source_url": record.parent.source_url,
+                    "requested_url": record.parent.requested_url,
                 },
             )
             for record in records
