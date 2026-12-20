@@ -25,6 +25,8 @@ class Indexer(Protocol):
 
     def upsert_parents(self, records: list[ParentRecord]) -> None: ...
 
+    def delete_url_source(self, source_url: str) -> None: ...
+
     def recreate(self) -> None: ...
 
 
@@ -117,6 +119,56 @@ class QdrantIndexer:
             points=points,
             wait=True,
         )
+
+    def delete_url_source(self, source_url: str) -> None:
+        """Delete every parent and child ingested from ``source_url`` (spec.md §8.4).
+
+        Parents carry ``source_url`` in their payload; deleting their ids from both
+        collections also removes children created before children stored a source URL.
+        Called before upserting a refreshed snapshot so old chunks cannot stay alongside
+        the new ones without a full ``--wipe``.
+        """
+        client = self._get_client()
+        models = qdrant_models()
+        parents = self._cfg.paths.collection_parents
+        children = self._cfg.paths.collection_children
+        lookup = models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="source_url", match=models.MatchValue(value=source_url)
+                )
+            ]
+        )
+        parent_ids: list[str] = []
+        offset: Any = None
+        while True:
+            records, offset = client.scroll(
+                collection_name=parents,
+                scroll_filter=lookup,
+                limit=256,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for record in records:
+                parent_id = (record.payload or {}).get("parent_id")
+                if isinstance(parent_id, str):
+                    parent_ids.append(parent_id)
+            if offset is None:
+                break
+        if not parent_ids:
+            return
+        selector = models.FilterSelector(
+            filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="parent_id", match=models.MatchAny(any=parent_ids)
+                    )
+                ]
+            )
+        )
+        client.delete(collection_name=children, points_selector=selector, wait=True)
+        client.delete(collection_name=parents, points_selector=selector, wait=True)
 
     def upsert_parents(self, records: list[ParentRecord]) -> None:
         if not records:

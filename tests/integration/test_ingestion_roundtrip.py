@@ -59,6 +59,9 @@ class MemoryIndexer:
         for record in records:
             self.parents[record.parent.parent_id] = record
 
+    def delete_url_source(self, source_url: str) -> None:
+        del source_url
+
     def recreate(self) -> None:
         self.parents.clear()
         self.children.clear()

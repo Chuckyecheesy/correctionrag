@@ -1257,7 +1257,15 @@ happens inside the `ingest` command and nowhere else:
   closed with `IngestionError`. Local files with no sidecar have `source_url = None`.
 - Gates A, B and C verify the quote against the stored snapshot's text. The live page is
   never consulted at answer time, so a page edit cannot change a verified answer in place.
-  To refresh a page, re-run `ingest --url` (and `--wipe --yes` to drop superseded points).
+- Re-ingesting a URL source replaces that URL's previous chunks automatically. Before
+  upserting a freshly parsed snapshot, ingestion calls `Indexer.delete_url_source(source_url)`
+  for every URL source in the batch: it finds existing parent ids whose payload carries
+  that `source_url`, then deletes those parents and their children (by `parent_id`) from
+  both collections. Old snapshot chunks therefore do not stay next to new ones without
+  `--wipe`. Chunks from other URLs and local files are untouched. New embeddings are
+  computed before the delete, so an encoder failure leaves the previous index intact.
+  With `--wipe --yes` both collections are dropped and the targeted delete is skipped.
+  To refresh a page, re-run `ingest --url`; no `--wipe` is required.
 - Re-running `pei-rag ingest ./data/raw` without `--url` reuses the stored snapshots and
   their sidecars without network access.
 - The closed-world rule (L7) is unchanged: a URL page becomes a local parent chunk at

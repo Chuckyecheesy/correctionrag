@@ -62,6 +62,7 @@ class MemoryIndexer:
     def __init__(self) -> None:
         self.parents: dict[str, ParentRecord] = {}
         self.children: dict[str, ChildRecord] = {}
+        self.deleted_urls: list[str] = []
 
     def ensure_collections(self) -> None:
         return None
@@ -69,6 +70,22 @@ class MemoryIndexer:
     def recreate(self) -> None:
         self.parents.clear()
         self.children.clear()
+
+    def delete_url_source(self, source_url: str) -> None:
+        self.deleted_urls.append(source_url)
+        stale = {
+            parent_id
+            for parent_id, record in self.parents.items()
+            if record.parent.source_url == source_url
+        }
+        for parent_id in stale:
+            del self.parents[parent_id]
+        for child_id in [
+            child_id
+            for child_id, record in self.children.items()
+            if record.child.parent_id in stale
+        ]:
+            del self.children[child_id]
 
     def upsert_children(self, records: list[ChildRecord]) -> None:
         for record in records:
@@ -103,8 +120,10 @@ class FakeResponse:
         return None
 
 
-def _ingest(tmp_path: Path, cfg: AppConfig) -> MemoryIndexer:
-    indexer = MemoryIndexer()
+def _ingest(
+    tmp_path: Path, cfg: AppConfig, indexer: MemoryIndexer | None = None
+) -> MemoryIndexer:
+    indexer = indexer or MemoryIndexer()
     stats: IngestStats = ingest_directory(
         tmp_path,
         cfg,
@@ -179,3 +198,39 @@ def test_url_snapshot_is_verified_and_rendered_as_clickable_source(
     ) in answer
     assert f"> {QUOTE}  (note 1)" in answer
     assert "1. Deleted records remain recoverable for 21 days." in answer
+
+
+def test_reingesting_changed_url_replaces_old_chunks_without_wipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quote_v2 = "Deleted records remain recoverable for 30 days before permanent removal."
+    page_v2 = PAGE.replace(QUOTE, quote_v2)
+    current = {"html": PAGE}
+
+    def fake_urlopen(request: object, timeout: float) -> FakeResponse:
+        del request, timeout
+        return FakeResponse(current["html"].encode("utf-8"), FINAL_URL)
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+
+    first_snapshot = fetch_url(REQUESTED_URL, tmp_path)
+    indexer = _ingest(tmp_path, cfg)
+    old_parent = next(iter(indexer.parents.values())).parent
+    assert quote_v2 not in old_parent.text
+
+    current["html"] = page_v2
+    second_snapshot = fetch_url(REQUESTED_URL, tmp_path)
+    indexer = _ingest(tmp_path, cfg, indexer)
+
+    assert second_snapshot == first_snapshot
+    assert len(indexer.parents) == 1
+    remaining = next(iter(indexer.parents.values())).parent
+    assert remaining.parent_id != old_parent.parent_id
+    assert remaining.source_url == FINAL_URL
+    assert quote_v2 in remaining.text
+    assert QUOTE not in remaining.text
+    assert {record.child.parent_id for record in indexer.children.values()} == {
+        remaining.parent_id
+    }
+    assert indexer.deleted_urls == [FINAL_URL, FINAL_URL]
