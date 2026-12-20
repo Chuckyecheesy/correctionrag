@@ -134,6 +134,7 @@ class QdrantIndexer:
                     "text": record.parent.text,
                     "token_count": record.parent.token_count,
                     "ordinal": record.parent.ordinal,
+                    "source_url": record.parent.source_url,
                 },
             )
             for record in records

@@ -298,6 +298,7 @@ correctionrag/
 │   ├── ingestion/
 │   │   ├── __init__.py
 │   │   ├── parser.py              # bytes/tree -> Document(sections[])
+│   │   ├── url_source.py          # ingest-time URL fetch -> local snapshot + sidecar
 │   │   ├── chunker.py             # sections -> ParentChunk[] -> ChildChunk[]
 │   │   ├── embedder.py            # dense (Ollama bge-m3) + sparse (fastembed bm25)
 │   │   └── indexer.py             # idempotent upsert into Qdrant
@@ -412,6 +413,7 @@ class Document(StrictModel):
     title: str
     source_path: str
     sections: list[Section]
+    source_url: str | None = None     # http(s) URL for a saved page snapshot
 
 
 class ParentChunk(StrictModel):
@@ -422,6 +424,7 @@ class ParentChunk(StrictModel):
     text: str                          # ~1000 tokens, never crosses a section boundary
     token_count: int
     ordinal: int
+    source_url: str | None = None     # copied from Document; rendered as Sources link
 
 
 class ChildChunk(StrictModel):
@@ -1165,10 +1168,12 @@ Audit the claim against the full chunk. Return the JSON object now.
 
 ---
 
-## 8. Step 0 — Offline ingestion (`src/ingestion/`)
+## 8. Step 0 — Ingestion (`src/ingestion/`)
 
 Ingestion is a separate, idempotent command (`pei-rag ingest ./data/raw --preset lite`).
-It is never invoked from the request path.
+It is never invoked from the request path. It reads local files and, only when `--url` is
+passed, fetches those explicit pages at ingest time (§8.4). `pei-rag ask` never fetches a
+URL.
 
 ### 8.1 Parse -> sections
 
@@ -1211,7 +1216,7 @@ Two collections in local Qdrant:
 | Collection | Vectors | Payload |
 |---|---|---|
 | `pei_children` | `dense` (1024, Cosine) + `sparse` (sparse vector, `Modifier.IDF`) | `child_id`, `parent_id`, `doc_id`, `text`, `ordinal` |
-| `pei_parents` | `dense` (1024, Cosine) | `parent_id`, `doc_id`, `title`, `heading_path`, `text`, `token_count` |
+| `pei_parents` | `dense` (1024, Cosine) | `parent_id`, `doc_id`, `title`, `heading_path`, `text`, `token_count`, `ordinal`, `source_url` (optional) |
 
 Parents are stored with a dense vector so that `retrieve(ids=[...])` returns the verbatim
 text in one round trip, and so that a future parent-level semantic pass needs no migration.
@@ -1234,6 +1239,29 @@ at the storage boundary: the stored id is `uuid5(NAMESPACE_URL, "pei-rag:" + chi
 citation. The derivation is deterministic, so re-ingesting the same corpus is an idempotent
 `upsert`. `--wipe` deletes and recreates both collections; it is the only
 operation permitted to drop data and must require `--yes`.
+
+### 8.4 URL sources (ingest-time only)
+
+A web page can be added to the local corpus with `pei-rag ingest [raw_dir] --url URL`
+(`--url` is repeatable; when `raw_dir` is omitted it defaults to `data/raw`). The fetch
+happens inside the `ingest` command and nowhere else:
+
+- Only `http://` and `https://` URLs with a host are accepted. The body is capped at
+  5 MiB and the request times out after 30 s. Fetch or decode failure raises
+  `IngestionError`; no partial snapshot is ingested.
+- `src/ingestion/url_source.py::fetch_url` saves the decoded page under
+  `<raw_dir>/urls/<host>_<sha12(url)>.html` and writes a sidecar
+  `<name>.source.json` holding `source_url` (the final URL after redirects).
+- `parse_file` reads the sidecar into `Document.source_url`; the chunker copies it onto
+  every `ParentChunk`; the parent payload in Qdrant stores it. A malformed sidecar fails
+  closed with `IngestionError`. Local files with no sidecar have `source_url = None`.
+- Gates A, B and C verify the quote against the stored snapshot's text. The live page is
+  never consulted at answer time, so a page edit cannot change a verified answer in place.
+  To refresh a page, re-run `ingest --url` (and `--wipe --yes` to drop superseded points).
+- Re-running `pei-rag ingest ./data/raw` without `--url` reuses the stored snapshots and
+  their sidecars without network access.
+- The closed-world rule (L7) is unchanged: a URL page becomes a local parent chunk at
+  ingestion, and the drafter can quote only that stored text.
 
 ---
 
@@ -1838,6 +1866,10 @@ Rules:
   claim was not `EXACT`. A different interpretation of the same point is a separate fact.
 - Every citation is `[parent_id]` (comma-separated when a fact has several) and every
   footnote quote is the verified quote.
+- A source with an http(s) `source_url` renders in `### Sources` as
+  `- [parent_id] [Title](url)`, a clickable Markdown link. Local sources keep
+  `- [parent_id] Title`; a non-http(s) URL is never rendered as a link. Highlighting the
+  quoted text inside the live page is a later step, not part of this contract.
 - `abridge` never rewrites: it truncates at a word boundary and appends `…`.
 - The partial-coverage disclaimer appears whenever claims were rejected at the retry
   ceiling. Its absence is a bug: it would present a filtered answer as a complete one.
@@ -2124,8 +2156,11 @@ vectors plus payload.
 
 ## 17. Security and privacy
 
-- **No egress.** The only network calls are loopback `http://127.0.0.1:11434` (Ollama)
-  and, at first run only, Hugging Face model downloads. `pei-rag ask` never downloads.
+- **No egress at answer time.** `pei-rag ask` only calls loopback `http://127.0.0.1:11434`
+  (Ollama) and never downloads or fetches pages. Network calls outside the request path
+  are limited to: Hugging Face model downloads at first run (`scripts/download_models.py`),
+  and explicit user-supplied http(s) URLs fetched by `pei-rag ingest --url` (§8.4). No
+  other network call, hosted API or telemetry sink is permitted.
 - **Prompt injection is expected.** Evidence blocks are fenced and labelled data. The
   gate funnel is the real defence: an injected instruction cannot produce a verbatim
   quote in the parent chunk that entails the injected conclusion, so it cannot pass A and
@@ -2321,7 +2356,7 @@ Model-dependent tests are marked `@pytest.mark.model` and excluded from CI by de
 2. `python scripts/download_models.py --preset lite` pulls the three tags and warms the
    HF cache; `data/models.lock` records resolved digests.
 3. `pei-rag ingest ./data/raw --preset lite` builds both collections; `--wipe` requires
-   `--yes`.
+   `--yes`; optional `--url` fetches explicit pages at ingest time only (§8.4).
 4. `pytest -m "not model"` green, coverage ≥ 90% on `verification/` and `graph/routing.py`.
 5. `ruff check` and `mypy --strict src` clean.
 6. `python scripts/check_config_parity.py` and `python scripts/check_doc_sync.py` exit 0.

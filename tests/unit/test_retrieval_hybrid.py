@@ -201,3 +201,25 @@ def test_retrieve_translates_rrf_and_expands_parents() -> None:
     assert result.selected_parent_ids == [P1, P2]
     assert [parent.parent_id for parent in result.parents] == [P1, P2]
     assert len(client.retrieved_ids) == 2
+
+
+def test_retrieve_preserves_parent_source_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = load_preset("lite")
+    retriever, client, _ = make_retriever(cfg, [4.0, 3.0, 2.0, 0.0])
+    url = "https://docs.example.com/retention"
+
+    def retrieve(**kwargs: Any) -> list[FakeRecord]:
+        del kwargs
+        return [
+            FakeRecord({**parent_payload(P1), "source_url": url}),
+            FakeRecord(parent_payload(P2)),
+        ]
+
+    monkeypatch.setattr(client, "retrieve", retrieve)
+
+    result = retriever.retrieve(["revenue growth 2021"])
+
+    assert result.parents[0].source_url == url
+    assert result.parents[1].source_url is None

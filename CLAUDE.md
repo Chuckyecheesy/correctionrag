@@ -51,7 +51,7 @@ src/models.py      ALL data contracts (pydantic v2). Do not define schemas elsew
 src/state.py       RAGState for the LangGraph state machine
 src/prompts/       query_rewriter.md (+ _user), pei_drafter.md (+ _user, _retry), critic_agent.md (+ _user) (PEP 292)
 src/llm/           structured.py is the only place that calls Ollama
-src/ingestion/     parse -> sections -> parents -> children -> embed -> index (offline)
+src/ingestion/     parse -> sections -> parents -> children -> embed -> index (plus ingest-time URL snapshot fetch)
 src/retrieval/     RRF fusion, cross-encoder rerank, band classification
 src/verification/  normalization, atoms, Gate A, Gate B, Gate C, funnel
 src/graph/         build.py (wiring), nodes.py, routing.py (pure), assembly.py (no LLM)
@@ -71,6 +71,7 @@ Do not add a nesting level.
 pip install -e ".[dev]"                      # install
 python scripts/download_models.py --preset lite   # ollama pull + HF cache warm
 pei-rag ingest ./data/raw --preset lite      # build both Qdrant collections
+pei-rag ingest --url https://example.com/policy --preset lite  # fetch snapshot + ingest
 pei-rag ask "What was Q3 revenue growth?" --preset lite
 pei-rag ask "..." --preset lite --json       # full RAGTrace object
 pei-rag eval --dataset ragtruth --limit 150  # verifier-mode metrics
@@ -106,7 +107,9 @@ artefacts, or benchmark outputs containing source text.
    cannot see.
 5. **Closed world.** Parametric memory is false. The only licensed content is the parent
    chunk. This is why retrieval quality is a verification concern, not a relevance
-   nicety: weak evidence becomes `unanswerable_aspects`, never a plausible sentence.
+   nicety: weak evidence becomes `unanswerable_aspects`, never a plausible sentence. A URL
+   source is fetched at ingest time and becomes a local snapshot; its `source_url` is only
+   a clickable reference in Sources, never evidence by itself.
 6. **Locked claims are immutable.** Verified claims are never re-sent for regeneration,
    never re-verified, never reworded. Retries merge `locked + new` by fingerprint
    (`sha1(parent_id|squash(point).lower())[:12]`), and the merge does not trust the model
@@ -174,8 +177,11 @@ data = Schema.model_validate_json(resp.content)   # raises ValidationError (crit
   process-wide caches, so the cost is a cold start. On an 8 GB host this is the difference
   between a slow answer and swap (`spec.md §3.3`).
 
-Hosted APIs are forbidden in the request path. The only permitted endpoints are
-`http://127.0.0.1:11434` and, at first-run download only, Hugging Face.
+Hosted APIs are forbidden in the request path. The only permitted request-path endpoint
+is `http://127.0.0.1:11434`. Outside the request path, network calls are limited to
+first-run Hugging Face model downloads and explicit user-supplied http(s) URLs fetched by
+`pei-rag ingest --url` at ingest time (spec.md §8.4). A fetched page is stored as a local
+snapshot with a `source_url` sidecar, and gates verify quotes against that snapshot.
 
 ---
 

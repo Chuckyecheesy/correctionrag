@@ -34,6 +34,7 @@ class Document(StrictModel):
     title: str
     source_path: str
     sections: list[Section]
+    source_url: str | None = None  # http(s) URL when ingested from a saved page snapshot
 
 
 class ParentChunk(StrictModel):
@@ -44,6 +45,7 @@ class ParentChunk(StrictModel):
     text: str  # ~1000 tokens, never crosses a section boundary
     token_count: int
     ordinal: int
+    source_url: str | None = None  # copied from Document; rendered as the Sources link
 
 
 class ChildChunk(StrictModel):

@@ -24,6 +24,7 @@ from ingestion.chunker import BgeTokenCounter
 from ingestion.embedding import FastEmbedSparseEncoder, OllamaDenseEncoder
 from ingestion.indexer import QdrantIndexer
 from ingestion.pipeline import ingest_directory
+from ingestion.url_source import fetch_url
 from state import RAGState
 from timing import now_ms
 
@@ -32,7 +33,20 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pei-rag")
     subcommands = parser.add_subparsers(dest="command", required=True)
     ingest = subcommands.add_parser("ingest", help="build both Qdrant collections")
-    ingest.add_argument("raw_dir", type=Path, help="directory of source documents")
+    ingest.add_argument(
+        "raw_dir",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="directory of source documents (default: data/raw when --url is given)",
+    )
+    ingest.add_argument(
+        "--url",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="fetch an http(s) page into <raw_dir>/urls and ingest its local snapshot",
+    )
     ingest.add_argument("--preset", default="lite", choices=("lite", "full"))
     ingest.add_argument(
         "--wipe",
@@ -52,19 +66,25 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
     if args.command == "ask":
         return _ask(args.query, args.preset, as_json=bool(args.json))
     if args.command != "ingest":  # pragma: no cover - argparse enforces the choices
-        _parser().error(f"unknown command {args.command!r}")
+        parser.error(f"unknown command {args.command!r}")
         return 2
+    if args.raw_dir is None and not args.url:
+        parser.error("ingest needs a raw_dir or at least one --url")
     if args.wipe and not args.yes:
         print("--wipe deletes both collections and requires --yes", file=sys.stderr)
         return 1
+    raw_dir: Path = args.raw_dir if args.raw_dir is not None else Path("data/raw")
     try:
         cfg = load_preset(args.preset)
+        for url in args.url:
+            fetch_url(url, raw_dir)
         stats = ingest_directory(
-            Path(args.raw_dir),
+            raw_dir,
             cfg,
             counter=BgeTokenCounter(cfg.chunking.tokenizer),
             dense=OllamaDenseEncoder(cfg),

@@ -83,6 +83,10 @@ Notes:
 
 - `--json` prints the full trace: the claims, each gate result, failure packets and timing.
 - To rebuild the index from scratch, run `pei-rag ingest ./data/raw --preset lite --wipe --yes`.
+- To ingest a web page, add `--url https://example.com/policy` to `pei-rag ingest`. The
+  page is saved locally under `data/raw/urls/` with its source URL. The quote is verified
+  against that saved snapshot, and the answer's Sources section shows the URL as a
+  clickable link. Later `pei-rag ask` runs never touch the network.
 - When no claim survives all three gates, the answer is the exact fallback string
   `Insufficient verified evidence in the sources`. That is a normal, verified outcome.
 - The `lite` preset runs on CPU and takes tens of seconds to minutes per answer.

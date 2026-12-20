@@ -15,10 +15,12 @@ the install hint rather than a bare ImportError.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from errors import IngestionError
 from models import Document, Section
@@ -33,10 +35,40 @@ MARKDOWN_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*#*\s*$")
 NUMBERED_HEADING_RE = re.compile(r"^(\d+(?:\.\d+)*)\s+\S")
 DOCX_HEADING_RE = re.compile(r"^Heading\s+(\d+)$", re.IGNORECASE)
 
+SOURCE_SIDECAR_SUFFIX = ".source.json"
+"""Sidecar written next to a saved URL snapshot; holds the page's ``source_url``."""
+
 
 def doc_id_for(path: Path) -> str:
     """``"d_" + sha1(bytes)[:12]`` — content-addressed, so an edit is a new document."""
     return "d_" + hashlib.sha1(path.read_bytes()).hexdigest()[:12]
+
+
+def source_sidecar_for(path: Path) -> Path:
+    """The ``<stem>.source.json`` sidecar for a saved URL snapshot."""
+    return path.with_suffix(SOURCE_SIDECAR_SUFFIX)
+
+
+def _is_http_url(url: str) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme in {"http", "https"} and bool(parts.netloc)
+
+
+def _source_url_for(path: Path) -> str | None:
+    """Read ``source_url`` from the sidecar when present; malformed metadata fails closed."""
+    sidecar = source_sidecar_for(path)
+    if not sidecar.is_file():
+        return None
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise IngestionError(f"cannot read source metadata {sidecar}: {exc}") from exc
+    url = payload.get("source_url") if isinstance(payload, dict) else None
+    if not isinstance(url, str) or not _is_http_url(url):
+        raise IngestionError(
+            f"source metadata {sidecar} must hold an http(s) source_url"
+        )
+    return url
 
 
 def parse_file(path: Path) -> Document:
@@ -75,6 +107,7 @@ def parse_file(path: Path) -> Document:
         title=title,
         source_path=str(path),
         sections=sections,
+        source_url=_source_url_for(path),
     )
 
 

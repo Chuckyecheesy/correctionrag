@@ -114,6 +114,45 @@ def test_html_script_and_style_are_not_body_text(tmp_path: Path) -> None:
     assert "Real body." in text
 
 
+def test_source_sidecar_attaches_source_url(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "policy.html",
+        "<h1>Retention Policy</h1><p>Deleted records are kept for 21 days.</p>",
+    )
+    path.with_suffix(".source.json").write_text(
+        '{"source_url": "https://docs.example.com/retention"}', encoding="utf-8"
+    )
+
+    document = parse_file(path)
+
+    assert document.source_url == "https://docs.example.com/retention"
+    assert document.title == "Retention Policy"
+
+
+def test_local_files_have_no_source_url(tmp_path: Path) -> None:
+    document = parse_file(write(tmp_path, "memo.md", "# Memo\n\nBody text.\n"))
+
+    assert document.source_url is None
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        "not json",
+        '{"source_url": "file:///etc/passwd"}',
+        '{"source_url": 3}',
+        "[]",
+    ],
+)
+def test_bad_source_sidecar_fails_closed(tmp_path: Path, metadata: str) -> None:
+    path = write(tmp_path, "policy.html", "<h1>Policy</h1><p>Body text.</p>")
+    path.with_suffix(".source.json").write_text(metadata, encoding="utf-8")
+
+    with pytest.raises(IngestionError, match="source metadata"):
+        parse_file(path)
+
+
 def test_unsupported_and_empty_files_raise(tmp_path: Path) -> None:
     with pytest.raises(IngestionError, match="unsupported"):
         parse_file(write(tmp_path, "image.png", "not really an image"))

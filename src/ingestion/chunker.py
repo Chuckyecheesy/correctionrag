@@ -179,6 +179,7 @@ def build_parents(
                     text=span.text,
                     token_count=span.token_count,
                     ordinal=ordinal,
+                    source_url=document.source_url,
                 )
             )
     return parents

@@ -39,8 +39,10 @@ The engine is not "RAG with a fact-check prompt". It is a three-gate funnel:
    claims are immutable for the request. Retries merge `locked + new` by fingerprint;
    the model is told not to re-emit them, and the merge does not trust it.
 7. **Never add a paid API, hosted vector DB, telemetry sink, or network call in the
-   request path.** The only permitted endpoints are `127.0.0.1:11434` (Ollama) and, at
-   first-run download only, Hugging Face.
+   request path.** The only permitted request-path endpoint is `127.0.0.1:11434` (Ollama).
+   Outside it, only first-run Hugging Face downloads and explicit `pei-rag ingest --url`
+   http(s) fetches are allowed. A fetched page is stored locally with its `source_url` and
+   verified against that snapshot; the URL is a clickable Sources reference, not evidence.
 8. **Never remove a bound.** `max_retries=2`, `max_confidence_rewrites=1`,
    `max_repair_retrievals=1`, `max_retrieval_passes=3`, `max_claims_per_draft=4`,
    `max_llm_calls=18`. Every loop must be provably terminating and covered by a test that

@@ -103,6 +103,32 @@ def test_verified_answer_has_no_intro_and_cites_the_parent() -> None:
     assert f"- [{P1}] Annual report" in answer
 
 
+def test_url_parent_is_rendered_as_a_clickable_source_link() -> None:
+    url = "https://docs.example.com/retention"
+    state = make_state()
+    state.parents_by_id[P1] = make_parent().model_copy(
+        update={"source_url": url}
+    )
+
+    answer, reason = assemble_answer(state)
+
+    assert reason is ExitReason.VERIFIED
+    assert f"- [{P1}] [Annual report]({url})" in answer
+    assert f"[{P1}]" in answer  # the claim citation stays engine-owned
+
+
+def test_non_http_source_url_is_not_rendered_as_a_link() -> None:
+    state = make_state()
+    state.parents_by_id[P1] = make_parent().model_copy(
+        update={"source_url": "javascript:alert(1)"}
+    )
+
+    answer, _ = assemble_answer(state)
+
+    assert f"- [{P1}] Annual report" in answer
+    assert "javascript:" not in answer
+
+
 def test_fuzzy_quote_is_marked_as_a_paraphrase() -> None:
     answer, _ = assemble_answer(make_state(gate_a={"c01": make_gate_a("FUZZY")}))
 

@@ -103,7 +103,11 @@ def assemble_answer(state: RAGState) -> tuple[str, ExitReason]:
     for parent_id in dict.fromkeys(claim.parent_id for claim in locked):
         parent = state.parents_by_id.get(parent_id)
         title = parent.title if parent is not None else "unknown"
-        lines.append(f"- [{parent_id}] {title}")
+        url = parent.source_url if parent is not None else None
+        if url is not None and url.startswith(("http://", "https://")):
+            lines.append(f"- [{parent_id}] [{title}]({url})")
+        else:
+            lines.append(f"- [{parent_id}] {title}")
     lines.append("")
 
     reason = ExitReason.PARTIAL_VERIFIED if failed_count else ExitReason.VERIFIED

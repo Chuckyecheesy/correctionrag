@@ -57,6 +57,19 @@ def test_children_overlap_and_advance() -> None:
     assert children[1].ordinal == 1
 
 
+def test_parents_inherit_the_document_source_url() -> None:
+    cfg: AppConfig = load_preset("lite")
+    url = "https://docs.example.com/retention"
+    document = make_document((["Results"], many_sentences(60))).model_copy(
+        update={"source_url": url}
+    )
+
+    parents, _ = chunk_document(document, WordCounter(), cfg)
+
+    assert parents
+    assert {parent.source_url for parent in parents} == {url}
+
+
 def test_parents_never_cross_a_section_boundary() -> None:
     cfg: AppConfig = load_preset("lite")
     document = make_document(
