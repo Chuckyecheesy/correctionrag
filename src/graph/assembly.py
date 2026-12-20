@@ -9,6 +9,8 @@ gets reintroduced.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from constants import FALLBACK_TEXT
 from graph.claims import claim_fingerprint, squash
 from graph.routing import blocking_packets
@@ -26,6 +28,22 @@ def abridge(text: str, limit: int = ABRIDGE_CHARS) -> str:
     # Reserve the ellipsis inside the limit: appending it afterwards produced limit+1.
     cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
     return f"{cut}…" if cut else text[: limit - 1] + "…"
+
+
+def highlight_url(url: str, quote_text: str) -> str:
+    """Add a browser text-fragment directive that highlights ``quote_text`` on the page.
+
+    The quote is percent-encoded so spaces become ``%20`` and punctuation cannot break
+    the directive. An existing fragment keeps its anchor before ``:~:text=``. The
+    directive is built from the verified quote only; it never asks the network anything.
+    """
+    if not quote_text:
+        return url
+    directive = f":~:text={quote(quote_text, safe='')}"
+    base, separator, fragment = url.partition("#")
+    if separator and fragment:
+        return f"{base}#{fragment}{directive}"
+    return f"{base}#{directive}"
 
 
 def _fact_key(claim: AtomicClaim) -> tuple[str, str]:
@@ -100,12 +118,16 @@ def assemble_answer(state: RAGState) -> tuple[str, ExitReason]:
     lines.append("")
 
     lines.append("### Sources")
+    quotes_by_parent: dict[str, str] = {}
+    for claim in locked:
+        quotes_by_parent.setdefault(claim.parent_id, claim.quote)
     for parent_id in dict.fromkeys(claim.parent_id for claim in locked):
         parent = state.parents_by_id.get(parent_id)
         title = parent.title if parent is not None else "unknown"
         url = parent.source_url if parent is not None else None
         if url is not None and url.startswith(("http://", "https://")):
-            lines.append(f"- [{parent_id}] [{title}]({url})")
+            link = highlight_url(url, quotes_by_parent.get(parent_id, ""))
+            lines.append(f"- [{parent_id}] [{title}]({link})")
         else:
             lines.append(f"- [{parent_id}] {title}")
     lines.append("")

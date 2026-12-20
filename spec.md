@@ -1262,6 +1262,9 @@ happens inside the `ingest` command and nowhere else:
   their sidecars without network access.
 - The closed-world rule (L7) is unchanged: a URL page becomes a local parent chunk at
   ingestion, and the drafter can quote only that stored text.
+- The rendered Sources link appends `#:~:text=<percent-encoded quote>` so supporting
+  browsers highlight the cited sentence (§12.3). It is built from the verified quote and
+  the stored `source_url`; it fetches nothing and changes no gate result.
 
 ---
 
@@ -1867,9 +1870,14 @@ Rules:
 - Every citation is `[parent_id]` (comma-separated when a fact has several) and every
   footnote quote is the verified quote.
 - A source with an http(s) `source_url` renders in `### Sources` as
-  `- [parent_id] [Title](url)`, a clickable Markdown link. Local sources keep
-  `- [parent_id] Title`; a non-http(s) URL is never rendered as a link. Highlighting the
-  quoted text inside the live page is a later step, not part of this contract.
+  `- [parent_id] [Title](url#:~:text=<encoded quote>)`, a clickable Markdown link with a
+  browser text-fragment directive that highlights the claim's verified quote on the live
+  page. The quote is percent-encoded with `quote(quote, safe="")`; an existing URL
+  fragment keeps its anchor and gets `:~:text=` appended. Local sources keep
+  `- [parent_id] Title`; a non-http(s) URL is never rendered as a link.
+- The highlight is a browser-side convenience only. If the live page changed and no
+  longer contains the quote, the browser opens the page without a highlight, while Gate A
+  still proves the quote against the stored snapshot.
 - `abridge` never rewrites: it truncates at a word boundary and appends `…`.
 - The partial-coverage disclaimer appears whenever claims were rejected at the retry
   ceiling. Its absence is a bug: it would present a filtered answer as a complete one.

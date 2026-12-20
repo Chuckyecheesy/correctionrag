@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from constants import FALLBACK_TEXT
-from graph.assembly import abridge, assemble_answer
+from graph.assembly import abridge, assemble_answer, highlight_url
 from graph.claims import claim_fingerprint
 from models import (
     AtomicClaim,
@@ -103,8 +105,9 @@ def test_verified_answer_has_no_intro_and_cites_the_parent() -> None:
     assert f"- [{P1}] Annual report" in answer
 
 
-def test_url_parent_is_rendered_as_a_clickable_source_link() -> None:
+def test_url_parent_is_rendered_as_a_clickable_source_link_with_highlight() -> None:
     url = "https://docs.example.com/retention"
+    encoded = quote(QUOTE, safe="")
     state = make_state()
     state.parents_by_id[P1] = make_parent().model_copy(
         update={"source_url": url}
@@ -113,8 +116,22 @@ def test_url_parent_is_rendered_as_a_clickable_source_link() -> None:
     answer, reason = assemble_answer(state)
 
     assert reason is ExitReason.VERIFIED
-    assert f"- [{P1}] [Annual report]({url})" in answer
+    assert f"- [{P1}] [Annual report]({url}#:~:text={encoded})" in answer
     assert f"[{P1}]" in answer  # the claim citation stays engine-owned
+
+
+def test_highlight_url_encodes_the_quote_and_keeps_an_existing_fragment() -> None:
+    quote_text = "Revenue grew 21% in 2021, across every region."
+
+    assert highlight_url("https://example.com/a", quote_text) == (
+        "https://example.com/a#:~:text=Revenue%20grew%2021%25%20in%202021%2C%20"
+        "across%20every%20region."
+    )
+    assert highlight_url("https://example.com/a#results", quote_text) == (
+        "https://example.com/a#results:~:text=Revenue%20grew%2021%25%20in%202021%2C%20"
+        "across%20every%20region."
+    )
+    assert highlight_url("https://example.com/a", "") == "https://example.com/a"
 
 
 def test_non_http_source_url_is_not_rendered_as_a_link() -> None:

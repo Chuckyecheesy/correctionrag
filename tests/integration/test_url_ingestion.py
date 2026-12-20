@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -171,6 +172,10 @@ def test_url_snapshot_is_verified_and_rendered_as_clickable_source(
     answer, reason = assemble_answer(state)
 
     assert reason is ExitReason.VERIFIED
-    assert f"- [{parent.parent_id}] [Records Retention Policy]({FINAL_URL})" in answer
+    encoded = quote(QUOTE, safe="")
+    assert (
+        f"- [{parent.parent_id}] [Records Retention Policy]"
+        f"({FINAL_URL}#:~:text={encoded})"
+    ) in answer
     assert f"> {QUOTE}  (note 1)" in answer
     assert "1. Deleted records remain recoverable for 21 days." in answer
