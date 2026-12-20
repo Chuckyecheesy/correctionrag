@@ -136,12 +136,13 @@ class QdrantIndexer:
     ) -> None:
         """Delete every parent and child ingested from one URL source (spec.md §8.4).
 
-        Matches the new ``source_url``, every previous redirect target recorded in the
-        snapshot, and parents whose ``requested_url`` equals the URL the operator asked
-        for. Deleting those parent ids from both collections also removes children
-        created before children stored a source URL. Called before upserting a refreshed
-        snapshot so old chunks cannot stay alongside the new ones without a full
-        ``--wipe``.
+        A tracked parent is deleted only when its payload ``requested_url`` equals the
+        operator's URL, so two requested URLs sharing a redirect target do not affect
+        each other. Legacy parents with no ``requested_url`` are matched by payload
+        ``source_url`` against the new URL and previous redirect targets. Deleting those
+        parent ids from both collections also removes their children. Called before
+        upserting a refreshed snapshot so old chunks cannot stay alongside the new ones
+        without a full ``--wipe``.
         """
         client = self._get_client()
         models = qdrant_models()
@@ -172,8 +173,15 @@ class QdrantIndexer:
                 with_vectors=False,
             )
             for record in records:
-                parent_id = (record.payload or {}).get("parent_id")
-                if isinstance(parent_id, str):
+                payload = record.payload or {}
+                parent_id = payload.get("parent_id")
+                if not isinstance(parent_id, str):
+                    continue
+                stored_requested = payload.get("requested_url")
+                if stored_requested is None:
+                    if payload.get("source_url") in targets:
+                        parent_ids.append(parent_id)
+                elif requested_url is not None and stored_requested == requested_url:
                     parent_ids.append(parent_id)
             if offset is None:
                 break

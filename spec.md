@@ -1268,12 +1268,14 @@ happens inside the `ingest` command and nowhere else:
 - Re-ingesting a URL source replaces that URL's previous chunks automatically, including
   when the redirect target changes. Before upserting a freshly parsed snapshot, ingestion
   calls `Indexer.delete_url_source(source_url, previous_source_urls=...,
-  requested_url=...)`: it finds existing parent ids whose payload `source_url` is the new
-  URL or one of the previous targets, or whose `requested_url` equals the operator's
-  URL, then deletes those parents and their children (by `parent_id`) from both
-  collections. Old snapshot chunks therefore do not stay next to new ones without
-  `--wipe`; chunks from other URLs and local files are untouched. New embeddings are
-  computed before the delete, so an encoder failure leaves the previous index intact.
+  requested_url=...)`: it selects parents whose payload `requested_url` equals the
+  operator's URL, plus legacy parents with no `requested_url` whose payload `source_url`
+  is the new URL or one of the previous targets, then deletes those parents and their
+  children (by `parent_id`) from both collections. A modern parent that shares a redirect
+  target but belongs to another `requested_url` is not deleted. Old snapshot chunks
+  therefore do not stay next to new ones without `--wipe`; chunks from other requested
+  URLs and local files are untouched. New embeddings are computed before the delete, so
+  an encoder failure leaves the previous index intact.
   With `--wipe --yes` both collections are dropped and the targeted delete is skipped.
   To refresh a page, re-run `ingest --url`; no `--wipe` is required.
 - Re-running `pei-rag ingest ./data/raw` without `--url` reuses the stored snapshots and
