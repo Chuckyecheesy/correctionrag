@@ -5,7 +5,9 @@ HTML ``h1``-``h4``, and a line-initial numbering heuristic. A file with no detec
 structure becomes one section whose ``heading_path`` is the file stem.
 
 ``doc_id`` is content-derived (``sha1`` of the bytes), so re-ingesting an unchanged file
-produces identical parent ids and therefore an idempotent upsert.
+produces identical parent ids and therefore an idempotent upsert. A URL snapshot hashes the
+bytes together with ``requested_url`` so two requested URLs that capture identical page
+bytes keep separate documents, parents and children instead of colliding in Qdrant.
 
 PDF and DOCX parsing need ``pypdf`` / ``python-docx``; they are imported lazily so the
 Markdown/HTML path and the test suite run without them. Both raise ``IngestionError`` with
@@ -39,9 +41,17 @@ SOURCE_SIDECAR_SUFFIX = ".source.json"
 """Sidecar written next to a saved URL snapshot; holds the page's ``source_url``."""
 
 
-def doc_id_for(path: Path) -> str:
-    """``"d_" + sha1(bytes)[:12]`` — content-addressed, so an edit is a new document."""
-    return "d_" + hashlib.sha1(path.read_bytes()).hexdigest()[:12]
+def doc_id_for(path: Path, *, requested_url: str | None = None) -> str:
+    """``"d_" + sha1(bytes)[:12]`` — content-addressed, so an edit is a new document.
+
+    A URL snapshot adds ``requested_url`` to the hash material: two requested URLs that
+    redirect to the same page and capture identical bytes are distinct sources, so they
+    must not share parent and child ids (spec.md §8.4).
+    """
+    material = path.read_bytes()
+    if requested_url is not None:
+        material += b"\x00" + requested_url.encode("utf-8")
+    return "d_" + hashlib.sha1(material).hexdigest()[:12]
 
 
 def source_sidecar_for(path: Path) -> Path:
@@ -118,7 +128,7 @@ def parse_file(path: Path) -> Document:
     title = sections[0].heading_path[-1] if sections[0].heading_path else stem
     source_url, requested_url, previous_source_urls = _source_metadata_for(path)
     return Document(
-        doc_id=doc_id_for(path),
+        doc_id=doc_id_for(path, requested_url=requested_url),
         title=title,
         source_path=str(path),
         sections=sections,

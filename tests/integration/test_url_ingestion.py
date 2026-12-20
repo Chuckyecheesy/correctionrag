@@ -6,6 +6,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import quote
+from urllib.request import Request
 
 import pytest
 
@@ -84,15 +85,14 @@ class MemoryIndexer:
         self.deleted_urls.append(source_url)
         self.deleted_calls.append((source_url, tuple(previous_source_urls), requested_url))
         targets = {source_url, *previous_source_urls}
-        stale = {
-            parent_id
-            for parent_id, record in self.parents.items()
-            if record.parent.source_url in targets
-            or (
-                requested_url is not None
-                and record.parent.requested_url == requested_url
-            )
-        }
+        stale: set[str] = set()
+        for parent_id, record in self.parents.items():
+            parent = record.parent
+            if parent.requested_url is None:
+                if parent.source_url in targets:
+                    stale.add(parent_id)
+            elif requested_url is not None and parent.requested_url == requested_url:
+                stale.add(parent_id)
         for parent_id in stale:
             del self.parents[parent_id]
         for child_id in [
@@ -293,3 +293,74 @@ def test_reingesting_when_redirect_target_changes_replaces_old_source_chunks(
     assert QUOTE not in remaining.text
     assert indexer.deleted_calls[-1] == (new_final, (old_final,), REQUESTED_URL)
     assert indexer.deleted_urls == [old_final, new_final]
+
+
+def test_two_requested_urls_capturing_identical_content_keep_separate_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same page captured at the same time: IDs must differ per requested URL."""
+    requested_a = "http://docs.example.com/start-a"
+    requested_b = "http://docs.example.com/start-b"
+    shared_final = "https://docs.example.com/shared"
+    new_final = "https://docs.example.com/new-a"
+    quote_v2 = "Deleted records remain recoverable for 30 days before permanent removal."
+    pages = {
+        requested_a: {"html": PAGE, "final": shared_final},
+        requested_b: {"html": PAGE, "final": shared_final},
+    }
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        entry = pages[request.full_url]
+        return FakeResponse(entry["html"].encode("utf-8"), entry["final"])
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+    raw_a = tmp_path / "raw_a"
+    raw_b = tmp_path / "raw_b"
+    raw_a.mkdir()
+    raw_b.mkdir()
+    indexer = MemoryIndexer()
+
+    fetch_url(requested_a, raw_a)
+    fetch_url(requested_b, raw_b)
+    indexer = _ingest(raw_a, cfg, indexer)
+    indexer = _ingest(raw_b, cfg, indexer)
+
+    assert len(indexer.parents) == 2
+    top_a = next(
+        record.parent
+        for record in indexer.parents.values()
+        if record.parent.requested_url == requested_a
+    )
+    top_b = next(
+        record.parent
+        for record in indexer.parents.values()
+        if record.parent.requested_url == requested_b
+    )
+    assert top_a.parent_id != top_b.parent_id
+    assert top_a.source_url == top_b.source_url == shared_final
+    child_parents = {record.child.parent_id for record in indexer.children.values()}
+    assert child_parents == {top_a.parent_id, top_b.parent_id}
+
+    pages[requested_a] = {"html": PAGE.replace(QUOTE, quote_v2), "final": new_final}
+    fetch_url(requested_a, raw_a)
+    indexer = _ingest(raw_a, cfg, indexer)
+
+    assert len(indexer.parents) == 2
+    remaining_a = next(
+        record.parent
+        for record in indexer.parents.values()
+        if record.parent.requested_url == requested_a
+    )
+    remaining_b = next(
+        record.parent
+        for record in indexer.parents.values()
+        if record.parent.requested_url == requested_b
+    )
+    assert remaining_a.parent_id != top_a.parent_id
+    assert remaining_a.source_url == new_final
+    assert quote_v2 in remaining_a.text
+    assert remaining_b.parent_id == top_b.parent_id
+    assert remaining_b.source_url == shared_final
+    assert QUOTE in remaining_b.text

@@ -160,6 +160,31 @@ def test_local_files_have_no_source_url(tmp_path: Path) -> None:
     assert document.previous_source_urls == []
 
 
+def test_url_snapshots_with_identical_content_get_distinct_doc_ids(
+    tmp_path: Path,
+) -> None:
+    """Two requested URLs redirecting to one page must not share doc_id."""
+    html = "<h1>Policy</h1><p>Deleted records remain recoverable for 21 days.</p>"
+    paths = []
+    for name, requested in (
+        ("a.html", "http://example.com/start-a"),
+        ("b.html", "http://example.com/start-b"),
+    ):
+        path = write(tmp_path, name, html)
+        metadata = (
+            '{"source_url": "http://example.com/shared", '
+            f'"requested_url": "{requested}", "previous_source_urls": []}}'
+        )
+        path.with_suffix(".source.json").write_text(metadata, encoding="utf-8")
+        paths.append(path)
+
+    first = parse_file(paths[0])
+    second = parse_file(paths[1])
+
+    assert first.doc_id != second.doc_id
+    assert parse_file(paths[0]).doc_id == first.doc_id
+
+
 @pytest.mark.parametrize(
     "metadata",
     [

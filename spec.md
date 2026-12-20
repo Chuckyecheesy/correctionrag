@@ -1263,6 +1263,12 @@ happens inside the `ingest` command and nowhere else:
   `ParentChunk`; the parent payload in Qdrant stores both. A malformed sidecar fails
   closed with `IngestionError`. Local files with no sidecar have `source_url = None`,
   `requested_url = None` and `previous_source_urls = []`.
+- A URL snapshot's `doc_id` hashes the bytes together with `requested_url`, not the bytes
+  alone. Two requested URLs that redirect to the same page and capture identical content
+  at the same time therefore get distinct `doc_id`, `parent_id` and `child_id` values, so
+  each keeps its own tracked chunks in Qdrant. Local files keep `doc_id = sha1(bytes)`.
+  Refreshing the same requested URL with unchanged bytes keeps the same ids (idempotent);
+  changed bytes produce new ids and the old chunks are removed by `requested_url` as above.
 - Gates A, B and C verify the quote against the stored snapshot's text. The live page is
   never consulted at answer time, so a page edit cannot change a verified answer in place.
 - Re-ingesting a URL source replaces that URL's previous chunks automatically, including
