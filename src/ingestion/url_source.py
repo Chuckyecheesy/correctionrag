@@ -7,8 +7,11 @@ status, ETag, Last-Modified). The sidecar is what makes the Sources link and dri
 survive a later `pei-rag ingest ./data/raw` without network access.
 
 On refresh, a changed content hash sets `content_changed` and records the previous hash.
-A 404 or 410 for an existing snapshot writes a removal tombstone (`removed: true`) and
-keeps the old snapshot bytes for audit; ingestion then deletes that source's stale chunks.
+A refresh sends the stored ETag and Last-Modified as conditional headers. A 304 Not
+Modified, or a 200 with unchanged bytes and the same final URL, marks the sidecar
+`unchanged: true`; ingestion then keeps the existing chunks without re-embedding. A 404
+or 410 for an existing snapshot writes a removal tombstone (`removed: true`) and keeps the
+old snapshot bytes for audit; ingestion then deletes that source's stale chunks.
 
 Only http and https URLs are accepted. The body is capped so a huge or streaming response
 cannot exhaust memory, and every fetch/decode failure becomes `IngestionError`.
@@ -35,6 +38,7 @@ URL_TIMEOUT_S = 30.0
 USER_AGENT = "pei-rag/0.1 (+https://github.com/Chuckyecheesy/correctionrag)"
 URL_SNAPSHOT_DIR = "urls"
 REMOVED_STATUS_CODES = frozenset({404, 410})
+NOT_MODIFIED_STATUS_CODE = 304
 
 _SAFE_HOST_RE = re.compile(r"[^a-z0-9.-]+")
 
@@ -123,6 +127,33 @@ def _old_content_sha256(snapshot: Path, old: dict[str, Any]) -> str | None:
     return stored if isinstance(stored, str) and stored else None
 
 
+def _stored_str(old: dict[str, Any], key: str) -> str | None:
+    value = old.get(key)
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _stored_source_url(old: dict[str, Any], default: str) -> str:
+    stored = old.get("source_url")
+    if isinstance(stored, str):
+        with contextlib.suppress(IngestionError):
+            return validate_source_url(stored)
+    return default
+
+
+def _conditional_headers(snapshot: Path, old: dict[str, Any]) -> dict[str, str]:
+    """Conditional request headers for an existing, live snapshot."""
+    if not snapshot.is_file() or old.get("removed") is True:
+        return {}
+    headers: dict[str, str] = {}
+    etag = _stored_str(old, "etag")
+    last_modified = _stored_str(old, "last_modified")
+    if etag is not None:
+        headers["If-None-Match"] = etag
+    if last_modified is not None:
+        headers["If-Modified-Since"] = last_modified
+    return headers
+
+
 def _response_header(response: object, name: str) -> str | None:
     headers = getattr(response, "headers", None)
     getter = getattr(headers, "get", None)
@@ -157,11 +188,7 @@ def _record_removed(
     if not snapshot.is_file():
         return None
     old = _read_sidecar(sidecar) or {}
-    stored_source = old.get("source_url")
-    source_url = url
-    if isinstance(stored_source, str):
-        with contextlib.suppress(IngestionError):
-            source_url = validate_source_url(stored_source)
+    source_url = _stored_source_url(old, url)
     previous_source_urls = _previous_source_urls(old, source_url)
     _write_sidecar(
         sidecar,
@@ -175,8 +202,53 @@ def _record_removed(
             "etag": etag,
             "last_modified": last_modified,
             "removed": True,
+            "unchanged": False,
             "content_changed": False,
             "previous_content_sha256": _old_content_sha256(snapshot, old),
+        },
+    )
+    return snapshot
+
+
+def _record_not_modified(
+    url: str,
+    raw_dir: Path,
+    *,
+    etag: str | None,
+    last_modified: str | None,
+) -> Path | None:
+    """Keep an existing live snapshot after a 304 refresh, else return None."""
+    snapshot = snapshot_path_for(url, raw_dir)
+    sidecar = source_sidecar_for(snapshot)
+    if not snapshot.is_file():
+        return None
+    old = _read_sidecar(sidecar) or {}
+    if old.get("removed") is True:
+        return None
+    source_url = _stored_source_url(old, url)
+    previous_source_urls = _previous_source_urls(old, source_url)
+    content_sha256 = _old_content_sha256(snapshot, old)
+    if content_sha256 is None:
+        return None
+    _write_sidecar(
+        sidecar,
+        {
+            "source_url": source_url,
+            "requested_url": url,
+            "previous_source_urls": previous_source_urls,
+            "fetched_at": _now_iso(),
+            "content_sha256": content_sha256,
+            "http_status": NOT_MODIFIED_STATUS_CODE,
+            "etag": etag if etag is not None else _stored_str(old, "etag"),
+            "last_modified": (
+                last_modified
+                if last_modified is not None
+                else _stored_str(old, "last_modified")
+            ),
+            "removed": False,
+            "unchanged": True,
+            "content_changed": False,
+            "previous_content_sha256": None,
         },
     )
     return snapshot
@@ -190,11 +262,15 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
     instead of raising, so ingestion can delete that source's stale chunks.
     """
     url = validate_source_url(url)
+    snapshot = snapshot_path_for(url, raw_dir)
+    sidecar = source_sidecar_for(snapshot)
+    old = _read_sidecar(sidecar) or {}
     request = Request(
         url,
         headers={
             "User-Agent": USER_AGENT,
             "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+            **_conditional_headers(snapshot, old),
         },
     )
     try:
@@ -216,6 +292,15 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
             )
             if removed is not None:
                 return removed
+        if exc.code == NOT_MODIFIED_STATUS_CODE:
+            kept = _record_not_modified(
+                url,
+                raw_dir,
+                etag=_response_header(exc, "ETag"),
+                last_modified=_response_header(exc, "Last-Modified"),
+            )
+            if kept is not None:
+                return kept
         raise IngestionError(f"could not fetch source URL {url}: {exc}") from exc
     except (URLError, OSError, ValueError) as exc:
         raise IngestionError(f"could not fetch source URL {url}: {exc}") from exc
@@ -227,14 +312,20 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
     text = _decode(body, charset)
     content_sha256 = _sha256_text(text)
 
-    snapshot = snapshot_path_for(url, raw_dir)
-    sidecar = source_sidecar_for(snapshot)
-    old = _read_sidecar(sidecar) or {}
     previous_source_urls = _previous_source_urls(old, final_url)
     old_hash = _old_content_sha256(snapshot, old)
+    old_source = _stored_source_url(old, final_url)
+    unchanged = (
+        snapshot.is_file()
+        and old.get("removed") is not True
+        and old_source == final_url
+        and old_hash is not None
+        and old_hash == content_sha256
+    )
     content_changed = old_hash is not None and old_hash != content_sha256
-    snapshot.parent.mkdir(parents=True, exist_ok=True)
-    snapshot.write_text(text, encoding="utf-8")
+    if not unchanged:
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        snapshot.write_text(text, encoding="utf-8")
     _write_sidecar(
         sidecar,
         {
@@ -247,6 +338,7 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
             "etag": etag,
             "last_modified": last_modified,
             "removed": False,
+            "unchanged": unchanged,
             "content_changed": content_changed,
             "previous_content_sha256": old_hash if content_changed else None,
         },

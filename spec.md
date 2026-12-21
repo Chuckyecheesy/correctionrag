@@ -417,6 +417,7 @@ class Document(StrictModel):
     requested_url: str | None = None  # URL the operator asked to ingest
     previous_source_urls: list[str] = Field(default_factory=list)  # old redirect targets
     removed: bool = False             # True when refresh got 404/410; old chunks are deleted
+    unchanged: bool = False           # True when refresh kept the snapshot; skip re-embed
 
 
 class ParentChunk(StrictModel):
@@ -1260,14 +1261,23 @@ happens inside the `ingest` command and nowhere else:
   `previous_source_urls` (old redirect targets carried forward from the replaced
   sidecar, excluding the new `source_url`), and fetch metadata: `fetched_at` (UTC ISO
   timestamp), `content_sha256` (sha256 of the stored snapshot text), `http_status`,
-  `etag`, `last_modified`, `removed`, `content_changed`, and `previous_content_sha256`.
+  `etag`, `last_modified`, `removed`, `unchanged`, `content_changed`, and
+  `previous_content_sha256`.
 - Snapshot drift: on refresh, the new snapshot hash is compared with the hash of the
   snapshot being replaced (from the file on disk, or the old sidecar for legacy
   snapshots). If they differ, the sidecar records `content_changed = true` and
   `previous_content_sha256 = <old hash>`; if the bytes are unchanged, `content_changed =
   false` and `previous_content_sha256 = null`. Ingestion replaces the old chunks as
-  described below. The `ETag` and `Last-Modified` headers are recorded when present but
-  no conditional request is sent.
+  described below.
+- Conditional refresh: when a live snapshot exists, `fetch_url` sends the stored `etag`
+  and `last_modified` as `If-None-Match` and `If-Modified-Since`. A 304 Not Modified
+  keeps the snapshot bytes and writes `http_status = 304`, `unchanged = true`,
+  `content_changed = false` (and keeps a newer `ETag`/`Last-Modified` response header if
+  present). A 200 with the same bytes and the same final URL also sets
+  `unchanged = true` and keeps the snapshot. Ingestion skips chunking, embedding and
+  chunk deletion for an unchanged source, so an unchanged-only refresh succeeds with 0
+  documents and keeps the existing chunks. A 304 with no live snapshot file raises
+  `IngestionError`.
 - Removed pages: a refresh that returns HTTP 404 or 410 for an existing snapshot file
   does not raise. `fetch_url` writes a tombstone sidecar (`removed = true`, `http_status`
   set to 404/410, `content_sha256 = null`, `previous_content_sha256` = old hash) and
@@ -1278,13 +1288,15 @@ happens inside the `ingest` command and nowhere else:
   later successful fetch clears the tombstone and records drift relative to the old
   bytes.
 - `parse_file` reads the sidecar into `Document.source_url`, `requested_url`,
-  `previous_source_urls` and `removed`; the chunker copies `source_url` and
+  `previous_source_urls`, `removed` and `unchanged`; the chunker copies `source_url` and
   `requested_url` onto every `ParentChunk`; the parent payload in Qdrant stores both.
-  Removed documents are not chunked or upserted. A malformed sidecar (including a
-  non-boolean `removed` or a `removed` tombstone whose `http_status` is not 404/410)
-  fails closed with `IngestionError`. Older sidecars without fetch-metadata fields stay
-  valid. Local files with no sidecar have `source_url = None`, `requested_url = None`,
-  `previous_source_urls = []` and `removed = False`.
+  Removed and unchanged documents are not chunked or upserted. A malformed sidecar
+  (including a non-boolean `removed` or `unchanged`, a `removed` tombstone whose
+  `http_status` is not 404/410, a sidecar that is both removed and unchanged, or an
+  unchanged snapshot without `content_sha256`) fails closed with `IngestionError`. Older
+  sidecars without fetch-metadata fields stay valid. Local files with no sidecar have
+  `source_url = None`, `requested_url = None`, `previous_source_urls = []`, `removed =
+  False` and `unchanged = False`.
 - A URL snapshot's `doc_id` hashes the bytes together with `requested_url`, not the bytes
   alone. Two requested URLs that redirect to the same page and capture identical content
   at the same time therefore get distinct `doc_id`, `parent_id` and `child_id` values, so

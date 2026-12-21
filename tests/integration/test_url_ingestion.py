@@ -47,16 +47,22 @@ class WordCounter:
 class FakeDense:
     def __init__(self, dim: int) -> None:
         self._dim = dim
+        self.calls = 0
 
     def embed(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
         return [[1.0] + [0.0] * (self._dim - 1) for _ in texts]
 
 
 class FakeSparse:
+    def __init__(self) -> None:
+        self.calls = 0
+
     def configure_avg_len(self, avg_len: float) -> None:
         del avg_len
 
     def embed(self, texts: list[str]) -> list[Sparse]:
+        self.calls += 1
         return [Sparse(indices=[7], values=[1.0]) for _ in texts]
 
     def embed_queries(self, texts: list[str]) -> list[Sparse]:
@@ -114,15 +120,26 @@ class MemoryIndexer:
 
 
 class FakeHeaders:
+    def __init__(self, extra: dict[str, str] | None = None) -> None:
+        self._extra = extra or {}
+
     def get_content_charset(self) -> str:
         return "utf-8"
 
+    def get(self, name: str, default: str | None = None) -> str | None:
+        return self._extra.get(name, default)
+
 
 class FakeResponse:
-    def __init__(self, body: bytes, url: str) -> None:
+    def __init__(
+        self,
+        body: bytes,
+        url: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self._body = body
         self._url = url
-        self.headers = FakeHeaders()
+        self.headers = FakeHeaders(headers)
 
     def read(self, size: int = -1) -> bytes:
         return self._body if size < 0 else self._body[:size]
@@ -215,6 +232,64 @@ def test_url_snapshot_is_verified_and_rendered_as_clickable_source(
     ) in answer
     assert f"> {QUOTE}  (note 1)" in answer
     assert "1. Deleted records remain recoverable for 21 days." in answer
+
+
+def test_unchanged_refresh_keeps_snapshot_and_skips_reembedding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = {"not_modified": False}
+    requests: list[Request] = []
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        requests.append(request)
+        if state["not_modified"]:
+            raise HTTPError(request.full_url, 304, "Not Modified", None, None)
+        return FakeResponse(
+            PAGE.encode("utf-8"),
+            FINAL_URL,
+            headers={"ETag": '"v1"'},
+        )
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+    snapshot = fetch_url(REQUESTED_URL, tmp_path)
+    snapshot_bytes = snapshot.read_bytes()
+    dense = FakeDense(cfg.models.embedder.dense_dim)
+    sparse = FakeSparse()
+    indexer = MemoryIndexer()
+
+    def ingest() -> IngestStats:
+        return ingest_directory(
+            tmp_path,
+            cfg,
+            counter=WordCounter(),
+            dense=dense,
+            sparse=sparse,
+            indexer=indexer,
+        )
+
+    assert ingest().documents == 1
+    old_parent = next(iter(indexer.parents.values())).parent
+    deletes_before = list(indexer.deleted_urls)
+    dense.calls = 0
+    sparse.calls = 0
+
+    state["not_modified"] = True
+    assert fetch_url(REQUESTED_URL, tmp_path) == snapshot
+    assert requests[-1].get_header("If-none-match") == '"v1"'
+    metadata = json.loads(snapshot.with_suffix(".source.json").read_text())
+    assert metadata["http_status"] == 304
+    assert metadata["unchanged"] is True
+
+    stats = ingest()
+    assert stats.documents == 0
+    assert dense.calls == 0
+    assert sparse.calls == 0
+    assert snapshot.read_bytes() == snapshot_bytes
+    assert indexer.deleted_urls == deletes_before
+    assert next(iter(indexer.parents.values())).parent.parent_id == old_parent.parent_id
+    assert len(indexer.parents) == 1
 
 
 def test_reingesting_changed_url_replaces_old_chunks_without_wipe(

@@ -38,6 +38,7 @@ class Document(StrictModel):
     requested_url: str | None = None  # URL the operator asked to ingest
     previous_source_urls: list[str] = Field(default_factory=list)  # old redirect targets
     removed: bool = False  # True when a URL refresh returned 404/410 (stale chunks go)
+    unchanged: bool = False  # True when a URL refresh kept the snapshot (skip re-embed)
 
 
 class ParentChunk(StrictModel):

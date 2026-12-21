@@ -99,6 +99,7 @@ def test_fetch_url_saves_snapshot_and_source_sidecar(
     assert metadata["etag"] is None
     assert metadata["last_modified"] is None
     assert metadata["removed"] is False
+    assert metadata["unchanged"] is False
     assert metadata["content_changed"] is False
     assert metadata["previous_content_sha256"] is None
     assert parse_file(snapshot).source_url == final
@@ -170,6 +171,69 @@ def test_fetch_metadata_records_headers(
     assert metadata["last_modified"] == "Mon, 01 Dec 2026 10:00:00 GMT"
 
 
+def test_refresh_sends_conditional_headers_and_304_keeps_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://docs.example.com/retention"
+    requests: list[Request] = []
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        requests.append(request)
+        if len(requests) == 1:
+            return FakeResponse(
+                HTML.encode("utf-8"),
+                url=url,
+                headers={
+                    "ETag": '"v1"',
+                    "Last-Modified": "Mon, 01 Dec 2026 10:00:00 GMT",
+                },
+            )
+        headers = Message()
+        headers["ETag"] = '"v2"'
+        raise HTTPError(url, 304, "Not Modified", headers, None)
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    snapshot = fetch_url(url, tmp_path)
+    before = _read_metadata(snapshot)
+    snapshot_bytes = snapshot.read_bytes()
+
+    assert fetch_url(url, tmp_path) == snapshot
+    assert requests[0].get_header("If-none-match") is None
+    assert requests[0].get_header("If-modified-since") is None
+    assert requests[1].get_header("If-none-match") == '"v1"'
+    assert (
+        requests[1].get_header("If-modified-since")
+        == "Mon, 01 Dec 2026 10:00:00 GMT"
+    )
+    assert snapshot.read_bytes() == snapshot_bytes
+    metadata = _read_metadata(snapshot)
+    assert metadata["http_status"] == 304
+    assert metadata["unchanged"] is True
+    assert metadata["removed"] is False
+    assert metadata["content_sha256"] == before["content_sha256"]
+    assert metadata["content_changed"] is False
+    assert metadata["previous_content_sha256"] is None
+    assert metadata["etag"] == '"v2"'
+    assert metadata["last_modified"] == "Mon, 01 Dec 2026 10:00:00 GMT"
+    assert parse_file(snapshot).unchanged is True
+
+
+def test_304_without_a_snapshot_file_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://docs.example.com/retention"
+
+    def not_modified(*args: object, **kwargs: object) -> FakeResponse:
+        raise HTTPError(url, 304, "Not Modified", Message(), None)
+
+    monkeypatch.setattr(url_source, "urlopen", not_modified)
+
+    with pytest.raises(IngestionError, match="could not fetch"):
+        fetch_url(url, tmp_path)
+    assert not list(tmp_path.rglob("*.json"))
+
+
 def test_refresh_detects_changed_and_unchanged_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,16 +249,20 @@ def test_refresh_detects_changed_and_unchanged_content(
     first = fetch_url(url, tmp_path)
     first_hash = _read_metadata(first)["content_sha256"]
 
+    snapshot_bytes = first.read_bytes()
     fetch_url(url, tmp_path)
     same = _read_metadata(first)
     assert same["content_changed"] is False
+    assert same["unchanged"] is True
     assert same["previous_content_sha256"] is None
+    assert first.read_bytes() == snapshot_bytes
 
     changed_html = HTML.replace("21 days", "30 days")
     current["html"] = changed_html
     fetch_url(url, tmp_path)
     changed = _read_metadata(first)
     assert changed["content_changed"] is True
+    assert changed["unchanged"] is False
     assert changed["previous_content_sha256"] == first_hash
     assert changed["content_sha256"] == hashlib.sha256(
         changed_html.encode("utf-8")
@@ -204,6 +272,7 @@ def test_refresh_detects_changed_and_unchanged_content(
     fetch_url(url, tmp_path)
     again = _read_metadata(first)
     assert again["content_changed"] is True
+    assert again["unchanged"] is False
     assert again["previous_content_sha256"] == changed["content_sha256"]
 
 

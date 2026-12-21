@@ -193,6 +193,44 @@ def test_malformed_fetch_metadata_fails_closed(tmp_path: Path) -> None:
         parse_file(path)
 
 
+def test_source_sidecar_unchanged_marks_document(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "policy.html",
+        "<h1>Retention Policy</h1><p>Deleted records are kept for 21 days.</p>",
+    )
+    path.with_suffix(".source.json").write_text(
+        '{"source_url": "https://docs.example.com/retention", '
+        '"unchanged": true, "http_status": 304, "content_sha256": "abc123"}',
+        encoding="utf-8",
+    )
+
+    assert parse_file(path).unchanged is True
+
+
+def test_bad_unchanged_metadata_fails_closed(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "policy.html",
+        "<h1>Retention Policy</h1><p>Deleted records are kept for 21 days.</p>",
+    )
+    sidecar = path.with_suffix(".source.json")
+    base = '{"source_url": "https://docs.example.com/retention"'
+
+    for extra, match in (
+        (', "unchanged": "yes"', "unchanged must be a boolean"),
+        (', "unchanged": true', "needs content_sha256"),
+        (
+            ', "unchanged": true, "content_sha256": "abc", '
+            '"removed": true, "http_status": 404',
+            "cannot be both removed and unchanged",
+        ),
+    ):
+        sidecar.write_text(base + extra + "}", encoding="utf-8")
+        with pytest.raises(IngestionError, match=match):
+            parse_file(path)
+
+
 def test_local_files_have_no_source_url(tmp_path: Path) -> None:
     document = parse_file(write(tmp_path, "memo.md", "# Memo\n\nBody text.\n"))
 
@@ -200,6 +238,7 @@ def test_local_files_have_no_source_url(tmp_path: Path) -> None:
     assert document.requested_url is None
     assert document.previous_source_urls == []
     assert document.removed is False
+    assert document.unchanged is False
 
 
 def test_url_snapshots_with_identical_content_get_distinct_doc_ids(

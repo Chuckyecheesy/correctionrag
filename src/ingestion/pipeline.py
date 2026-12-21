@@ -62,10 +62,11 @@ def ingest_directory(
     children: list[ChildChunk] = []
     documents = 0
     has_removed_source = False
+    has_unchanged_source = False
     url_deletions: list[tuple[str, tuple[str, ...], str | None]] = []
     for path in files:
         document = parse_file(path)
-        if document.source_url is not None:
+        if document.source_url is not None and not document.unchanged:
             deletion = (
                 document.source_url,
                 tuple(document.previous_source_urls),
@@ -77,6 +78,10 @@ def ingest_directory(
             # A 404/410 tombstone: delete the old chunks, ingest nothing from it.
             has_removed_source = True
             continue
+        if document.unchanged:
+            # A 304 or identical-byte refresh: keep the old chunks, re-embed nothing.
+            has_unchanged_source = True
+            continue
         document_parents, document_children = chunk_document(document, counter, cfg)
         if not document_parents:
             continue
@@ -84,7 +89,7 @@ def ingest_directory(
         parents.extend(document_parents)
         children.extend(document_children)
 
-    if not parents and not has_removed_source:
+    if not parents and not has_removed_source and not has_unchanged_source:
         raise IngestionError(
             f"no chunk reached {cfg.chunking.parent_tokens} tokens worth keeping "
             f"below {raw_dir}"

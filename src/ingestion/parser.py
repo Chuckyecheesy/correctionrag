@@ -70,15 +70,17 @@ def _optional_str(sidecar: Path, payload: dict[str, Any], key: str) -> None:
         raise IngestionError(f"source metadata {sidecar} {key} must be a string or null")
 
 
-def _source_metadata_for(path: Path) -> tuple[str | None, str | None, list[str], bool]:
-    """Read ``source_url``, ``requested_url``, old targets and removal flag.
+def _source_metadata_for(
+    path: Path,
+) -> tuple[str | None, str | None, list[str], bool, bool]:
+    """Read ``source_url``, ``requested_url``, old targets, removal and unchanged flags.
 
     Malformed metadata fails closed with ``IngestionError``. Older sidecars without
-    fetch-metadata fields stay valid (defaults: not removed, no hash).
+    fetch-metadata fields stay valid (defaults: not removed, not unchanged, no hash).
     """
     sidecar = source_sidecar_for(path)
     if not sidecar.is_file():
-        return None, None, [], False
+        return None, None, [], False, False
     try:
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -129,7 +131,21 @@ def _source_metadata_for(path: Path) -> tuple[str | None, str | None, list[str],
         raise IngestionError(
             f"source metadata {sidecar} removed snapshot needs http_status 404 or 410"
         )
-    return source_url, requested_url, list(previous), removed
+    unchanged = payload.get("unchanged", False)
+    if not isinstance(unchanged, bool):
+        raise IngestionError(
+            f"source metadata {sidecar} unchanged must be a boolean"
+        )
+    if removed and unchanged:
+        raise IngestionError(
+            f"source metadata {sidecar} cannot be both removed and unchanged"
+        )
+    content_sha256 = payload.get("content_sha256")
+    if unchanged and not (isinstance(content_sha256, str) and content_sha256):
+        raise IngestionError(
+            f"source metadata {sidecar} unchanged snapshot needs content_sha256"
+        )
+    return source_url, requested_url, list(previous), removed, unchanged
 
 
 def parse_file(path: Path) -> Document:
@@ -163,7 +179,9 @@ def parse_file(path: Path) -> Document:
         raise IngestionError(f"no extractable text in {path}")
 
     title = sections[0].heading_path[-1] if sections[0].heading_path else stem
-    source_url, requested_url, previous_source_urls, removed = _source_metadata_for(path)
+    source_url, requested_url, previous_source_urls, removed, unchanged = (
+        _source_metadata_for(path)
+    )
     return Document(
         doc_id=doc_id_for(path, requested_url=requested_url),
         title=title,
@@ -173,6 +191,7 @@ def parse_file(path: Path) -> Document:
         requested_url=requested_url,
         previous_source_urls=previous_source_urls,
         removed=removed,
+        unchanged=unchanged,
     )
 
 
