@@ -1329,6 +1329,9 @@ happens inside the `ingest` command and nowhere else:
   existing chunks without re-embedding. A fetch failure raises `IngestionError` and the
   command exits 1 before ingestion. When no stored URL source exists, the command prints
   a message and exits 0 without ingesting.
+- One-command flow: `scripts/url_flow.py --url URL --query Q [--raw-dir DIR] [--preset P]`
+  runs `ingest --url`, then `refresh`, then `ask` in sequence and stops at the first
+  non-zero exit code. `--url` is repeatable.
 - Re-running `pei-rag ingest ./data/raw` without `--url` reuses the stored snapshots and
   their sidecars without network access.
 - The closed-world rule (L7) is unchanged: a URL page becomes a local parent chunk at
