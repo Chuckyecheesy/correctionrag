@@ -1323,12 +1323,15 @@ happens inside the `ingest` command and nowhere else:
   command (never the request path). It finds every stored URL source below
   `<raw_dir>/urls/` from its sidecar `requested_url`, failing closed on a malformed or
   incomplete sidecar. It calls `fetch_url` on each URL, so the conditional request rules
-  above apply, then runs the normal ingestion pipeline and reports each page as
-  `changed`, `unchanged` or `removed`, plus a summary. Changed pages are re-embedded,
-  removed pages lose their stale chunks, and unchanged pages keep their snapshot and
-  existing chunks without re-embedding. A fetch failure raises `IngestionError` and the
-  command exits 1 before ingestion. When no stored URL source exists, the command prints
-  a message and exits 0 without ingesting.
+  above apply, then runs the normal ingestion pipeline with `skip_unchanged_local=true`
+  and reports each page as `changed`, `unchanged` or `removed`, plus a summary. Changed
+  pages are re-embedded, removed pages lose their stale chunks, and unchanged pages keep
+  their snapshot and existing chunks without re-embedding. Local files are skipped when
+  their content-derived `doc_id` is already present in the parents collection
+  (`Indexer.indexed_doc_ids`), so refresh only re-embeds changed or new sources and
+  changed or new local files. A fetch failure raises `IngestionError` and the command
+  exits 1 before ingestion. When no stored URL source exists, the command prints a
+  message and exits 0 without ingesting.
 - One-command flow: `scripts/url_flow.py --url URL --query Q [--raw-dir DIR] [--preset P]`
   runs `ingest --url`, then `refresh`, then `ask` in sequence and stops at the first
   non-zero exit code. `--url` is repeatable.

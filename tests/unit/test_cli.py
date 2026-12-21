@@ -164,8 +164,9 @@ def test_refresh_reports_each_url_and_ingests_changes(
         return results
 
     def fake_ingest(raw_dir: Path, cfg: object, **kwargs: object) -> IngestStats:
-        del cfg, kwargs
+        del cfg
         captured["ingest"] = raw_dir
+        captured["ingest_kwargs"] = kwargs
         return IngestStats(documents=1, parents=2, children=3)
 
     monkeypatch.setattr(cli, "refresh_url_sources", fake_refresh)
@@ -176,6 +177,7 @@ def test_refresh_reports_each_url_and_ingests_changes(
     assert code == 0
     assert captured["raw_dir"] == tmp_path
     assert captured["ingest"] == tmp_path
+    assert captured["ingest_kwargs"]["skip_unchanged_local"] is True
     out = capsys.readouterr().out
     assert "changed: https://example.com/a" in out
     assert "unchanged: https://example.com/b" in out

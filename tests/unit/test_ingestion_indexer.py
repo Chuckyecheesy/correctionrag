@@ -71,6 +71,21 @@ def _payload_ids(client: QdrantClient, collection: str, key: str) -> set[str]:
     return {str(record.payload[key]) for record in records if record.payload}
 
 
+def test_indexed_doc_ids_returns_stored_parent_doc_ids() -> None:
+    cfg = load_preset("lite")
+    indexer = QdrantIndexer(cfg, client=QdrantClient(":memory:"))
+    assert indexer.indexed_doc_ids() == set()
+
+    indexer.ensure_collections()
+    assert indexer.indexed_doc_ids() == set()
+
+    dense = [1.0] + [0.0] * (cfg.models.embedder.dense_dim - 1)
+    parent = make_parent(P_A, None)
+    indexer.upsert_parents([ParentRecord(parent=parent, dense=dense)])
+
+    assert indexer.indexed_doc_ids() == {parent.doc_id}
+
+
 def test_delete_url_source_removes_only_that_urls_chunks() -> None:
     cfg = load_preset("lite")
     client = QdrantClient(":memory:")

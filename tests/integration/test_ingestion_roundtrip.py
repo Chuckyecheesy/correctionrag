@@ -24,19 +24,23 @@ class WordCounter:
 class FakeDense:
     def __init__(self, dim: int) -> None:
         self._dim = dim
+        self.calls = 0
 
     def embed(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
         return [[1.0] + [0.0] * (self._dim - 1) for _ in texts]
 
 
 class FakeSparse:
     def __init__(self) -> None:
         self.avg_len: float | None = None
+        self.calls = 0
 
     def configure_avg_len(self, avg_len: float) -> None:
         self.avg_len = avg_len
 
     def embed(self, texts: list[str]) -> list[Sparse]:
+        self.calls += 1
         return [Sparse(indices=[7], values=[1.0]) for _ in texts]
 
     def embed_queries(self, texts: list[str]) -> list[Sparse]:
@@ -51,6 +55,9 @@ class MemoryIndexer:
 
     def ensure_collections(self) -> None:
         return None
+
+    def indexed_doc_ids(self) -> set[str]:
+        return {record.parent.doc_id for record in self.parents.values()}
 
     def upsert_children(self, records: list[ChildRecord]) -> None:
         for record in records:
@@ -118,6 +125,51 @@ def test_ingestion_roundtrip_is_contained_and_idempotent(tmp_path: Path) -> None
     first_ids = set(indexer.children)
     _ = run_ingest(tmp_path)
     assert set(indexer.children) == first_ids, "re-ingesting must not duplicate points"
+
+
+def test_refresh_mode_skips_unchanged_local_files(tmp_path: Path) -> None:
+    write_corpus(tmp_path)
+    cfg = load_preset("lite")
+    indexer = MemoryIndexer()
+    dense = FakeDense(cfg.models.embedder.dense_dim)
+    sparse = FakeSparse()
+
+    def ingest(**kwargs: bool) -> IngestStats:
+        return ingest_directory(
+            tmp_path,
+            cfg,
+            counter=WordCounter(),
+            dense=dense,
+            sparse=sparse,
+            indexer=indexer,
+            **kwargs,
+        )
+
+    assert ingest().documents == 2
+    parent_ids = set(indexer.parents)
+    dense.calls = 0
+    sparse.calls = 0
+
+    unchanged = ingest(skip_unchanged_local=True)
+
+    assert unchanged.documents == 0
+    assert unchanged.parents == 0
+    assert unchanged.children == 0
+    assert dense.calls == 0
+    assert sparse.calls == 0
+    assert set(indexer.parents) == parent_ids
+
+    (tmp_path / "report.md").write_text(
+        "# Annual report\n\n## Results\n\n"
+        + " ".join(["Revenue grew by twelve percent in the region."] * 80)
+        + "\n",
+        encoding="utf-8",
+    )
+    changed = ingest(skip_unchanged_local=True)
+
+    assert changed.documents == 1
+    assert dense.calls == 2
+    assert sparse.calls == 1
 
 
 def test_measured_mean_child_length_configures_bm25(tmp_path: Path) -> None:

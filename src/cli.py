@@ -121,6 +121,7 @@ def _run_ingest(
     *,
     wipe: bool = False,
     confirmed: bool = False,
+    skip_unchanged_local: bool = False,
 ) -> IngestStats:
     return ingest_directory(
         raw_dir,
@@ -131,6 +132,7 @@ def _run_ingest(
         indexer=QdrantIndexer(cfg),
         wipe=wipe,
         confirmed=confirmed,
+        skip_unchanged_local=skip_unchanged_local,
     )
 
 
@@ -142,7 +144,7 @@ def _refresh(raw_dir: Path, preset: str) -> int:
         if not results:
             print(f"no stored URL sources below {raw_dir}")
             return 0
-        stats = _run_ingest(raw_dir, cfg)
+        stats = _run_ingest(raw_dir, cfg, skip_unchanged_local=True)
     except PeiRagError as exc:
         print(str(exc), file=sys.stderr)
         return 1

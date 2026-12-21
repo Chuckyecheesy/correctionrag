@@ -79,6 +79,9 @@ class MemoryIndexer:
     def ensure_collections(self) -> None:
         return None
 
+    def indexed_doc_ids(self) -> set[str]:
+        return {record.parent.doc_id for record in self.parents.values()}
+
     def recreate(self) -> None:
         self.parents.clear()
         self.children.clear()
@@ -628,6 +631,57 @@ def test_freshness_check_refreshes_and_skips_reembedding_unchanged_pages(
         (changed_url, (), changed_url),
         (gone_url, (), gone_url),
     }
+
+
+def test_freshness_check_skips_unchanged_local_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = tmp_path / "local.md"
+    local.write_text("# Local Policy\n\n" + " ".join([QUOTE] * 40) + "\n", encoding="utf-8")
+    state = {"not_modified": False}
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        if state["not_modified"]:
+            raise HTTPError(request.full_url, 304, "Not Modified", None, None)
+        return FakeResponse(
+            PAGE.encode("utf-8"), FINAL_URL, headers={"ETag": '"v1"'}
+        )
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+    dense = FakeDense(cfg.models.embedder.dense_dim)
+    sparse = FakeSparse()
+    indexer = MemoryIndexer()
+    fetch_url(REQUESTED_URL, tmp_path)
+
+    def ingest(*, skip_unchanged_local: bool = False) -> IngestStats:
+        return ingest_directory(
+            tmp_path,
+            cfg,
+            counter=WordCounter(),
+            dense=dense,
+            sparse=sparse,
+            indexer=indexer,
+            skip_unchanged_local=skip_unchanged_local,
+        )
+
+    assert ingest().documents == 2
+    parent_ids = set(indexer.parents)
+    dense.calls = 0
+    sparse.calls = 0
+    state["not_modified"] = True
+
+    results = refresh_url_sources(tmp_path)
+    assert [(result.requested_url, result.status) for result in results] == [
+        (REQUESTED_URL, "unchanged")
+    ]
+    stats = ingest(skip_unchanged_local=True)
+
+    assert stats.documents == 0
+    assert dense.calls == 0
+    assert sparse.calls == 0
+    assert set(indexer.parents) == parent_ids
 
 
 def test_url_page_below_chunk_minimum_still_raises(

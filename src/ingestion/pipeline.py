@@ -41,12 +41,14 @@ def ingest_directory(
     indexer: Indexer,
     wipe: bool = False,
     confirmed: bool = False,
+    skip_unchanged_local: bool = False,
 ) -> IngestStats:
     """Ingest every supported file below ``raw_dir``.
 
     Re-running is an idempotent upsert because ids are content-derived. ``wipe`` drops
     both collections and therefore requires ``confirmed``; the CLI raises before calling
-    this if ``--yes`` is missing.
+    this if ``--yes`` is missing. ``skip_unchanged_local`` (used by ``refresh``) skips
+    local files whose content-derived ``doc_id`` is already indexed.
     """
     raw_dir = raw_dir.resolve()
     if not raw_dir.is_dir():
@@ -61,8 +63,8 @@ def ingest_directory(
     parents: list[ParentChunk] = []
     children: list[ChildChunk] = []
     documents = 0
-    has_removed_source = False
-    has_unchanged_source = False
+    has_skipped_document = False
+    indexed_doc_ids = indexer.indexed_doc_ids() if skip_unchanged_local else set()
     url_deletions: list[tuple[str, tuple[str, ...], str | None]] = []
     for path in files:
         document = parse_file(path)
@@ -76,11 +78,15 @@ def ingest_directory(
                 url_deletions.append(deletion)
         if document.removed:
             # A 404/410 tombstone: delete the old chunks, ingest nothing from it.
-            has_removed_source = True
+            has_skipped_document = True
             continue
-        if document.unchanged:
-            # A 304 or identical-byte refresh: keep the old chunks, re-embed nothing.
-            has_unchanged_source = True
+        if document.unchanged or (
+            skip_unchanged_local
+            and document.source_url is None
+            and document.doc_id in indexed_doc_ids
+        ):
+            # A 304, identical bytes, or an already indexed local file: keep old chunks.
+            has_skipped_document = True
             continue
         document_parents, document_children = chunk_document(document, counter, cfg)
         if not document_parents:
@@ -89,7 +95,7 @@ def ingest_directory(
         parents.extend(document_parents)
         children.extend(document_children)
 
-    if not parents and not has_removed_source and not has_unchanged_source:
+    if not parents and not has_skipped_document:
         raise IngestionError(
             f"no chunk reached {cfg.chunking.parent_tokens} tokens worth keeping "
             f"below {raw_dir}"

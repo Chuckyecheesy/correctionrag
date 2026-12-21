@@ -22,6 +22,8 @@ from ingestion.records import ChildRecord, ParentRecord
 class Indexer(Protocol):
     def ensure_collections(self) -> None: ...
 
+    def indexed_doc_ids(self) -> set[str]: ...
+
     def upsert_children(self, records: list[ChildRecord]) -> None: ...
 
     def upsert_parents(self, records: list[ParentRecord]) -> None: ...
@@ -97,6 +99,30 @@ class QdrantIndexer:
             if self._exists(name):
                 client.delete_collection(name)
         self.ensure_collections()
+
+    def indexed_doc_ids(self) -> set[str]:
+        """``doc_id`` values already stored in the parents collection."""
+        if not self._exists(self._cfg.paths.collection_parents):
+            return set()
+        client = self._get_client()
+        doc_ids: set[str] = set()
+        offset: Any = None
+        while True:
+            records, offset = client.scroll(
+                collection_name=self._cfg.paths.collection_parents,
+                limit=256,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for record in records:
+                payload = record.payload or {}
+                doc_id = payload.get("doc_id")
+                if isinstance(doc_id, str):
+                    doc_ids.add(doc_id)
+            if offset is None:
+                break
+        return doc_ids
 
     def upsert_children(self, records: list[ChildRecord]) -> None:
         if not records:
