@@ -70,15 +70,15 @@ def _optional_str(sidecar: Path, payload: dict[str, Any], key: str) -> None:
         raise IngestionError(f"source metadata {sidecar} {key} must be a string or null")
 
 
-def _source_metadata_for(
-    path: Path,
+def source_metadata_for(
+    sidecar: Path,
 ) -> tuple[str | None, str | None, list[str], bool, bool]:
-    """Read ``source_url``, ``requested_url``, old targets, removal and unchanged flags.
+    """Read one ``.source.json`` sidecar into its validated metadata.
 
-    Malformed metadata fails closed with ``IngestionError``. Older sidecars without
-    fetch-metadata fields stay valid (defaults: not removed, not unchanged, no hash).
+    A missing sidecar gives defaults; malformed metadata fails closed with
+    ``IngestionError``. Older sidecars without fetch-metadata fields stay valid
+    (defaults: not removed, not unchanged, no hash).
     """
-    sidecar = source_sidecar_for(path)
     if not sidecar.is_file():
         return None, None, [], False, False
     try:
@@ -180,7 +180,7 @@ def parse_file(path: Path) -> Document:
 
     title = sections[0].heading_path[-1] if sections[0].heading_path else stem
     source_url, requested_url, previous_source_urls, removed, unchanged = (
-        _source_metadata_for(path)
+        source_metadata_for(source_sidecar_for(path))
     )
     return Document(
         doc_id=doc_id_for(path, requested_url=requested_url),

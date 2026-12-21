@@ -14,7 +14,7 @@ import pytest
 from errors import IngestionError
 from ingestion import url_source
 from ingestion.parser import parse_file
-from ingestion.url_source import fetch_url
+from ingestion.url_source import fetch_url, refresh_url_sources
 
 
 class FakeHeaders:
@@ -345,6 +345,67 @@ def test_removed_refresh_without_snapshot_file_still_fails(
         fetch_url(url, tmp_path)
     assert not snapshot.exists()
     assert sidecar.read_text(encoding="utf-8") == before
+
+
+def test_refresh_url_sources_reports_changed_unchanged_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changed_url = "https://docs.example.com/changed"
+    same_url = "https://docs.example.com/same"
+    gone_url = "https://docs.example.com/gone"
+    phase = {"refresh": False}
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        url = request.full_url
+        if not phase["refresh"]:
+            return FakeResponse(
+                HTML.encode("utf-8"),
+                url=url,
+                headers={
+                    "ETag": '"v1"',
+                    "Last-Modified": "Mon, 01 Dec 2026 10:00:00 GMT",
+                },
+            )
+        if url == changed_url:
+            assert request.get_header("If-none-match") == '"v1"'
+            return FakeResponse(
+                HTML.replace("21 days", "30 days").encode("utf-8"),
+                url=url,
+                headers={"ETag": '"v2"'},
+            )
+        if url == same_url:
+            assert request.get_header("If-none-match") == '"v1"'
+            raise HTTPError(url, 304, "Not Modified", Message(), None)
+        raise HTTPError(url, 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    for url in (changed_url, same_url, gone_url):
+        fetch_url(url, tmp_path)
+    phase["refresh"] = True
+
+    results = refresh_url_sources(tmp_path)
+
+    assert {result.requested_url: result.status for result in results} == {
+        changed_url: "changed",
+        same_url: "unchanged",
+        gone_url: "removed",
+    }
+
+
+def test_refresh_url_sources_without_stored_sources_returns_empty(
+    tmp_path: Path,
+) -> None:
+    assert refresh_url_sources(tmp_path) == []
+
+
+def test_refresh_url_sources_rejects_a_malformed_sidecar(tmp_path: Path) -> None:
+    url_dir = tmp_path / "urls"
+    url_dir.mkdir()
+    (url_dir / "bad.source.json").write_text("not json", encoding="utf-8")
+
+    with pytest.raises(IngestionError, match="cannot read source metadata"):
+        refresh_url_sources(tmp_path)
 
 
 def test_refetch_after_removal_clears_tombstone(

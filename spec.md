@@ -117,7 +117,7 @@ anywhere in the request path.
 | LLM transport | `langchain-ollama` (`ChatOllama`) | `>=0.3` | Structured output via `format=<json schema>` |
 | String proof | `rapidfuzz` | `>=3.9` | `fuzz.partial_ratio` only; no other algorithm may be substituted |
 | Parsing | `pypdf`, `python-docx`, `beautifulsoup4` | current | PDF / DOCX / HTML / MD / TXT |
-| CLI | `typer` + `rich` | `>=0.12` | `pei-rag ingest`, `pei-rag ask`, `pei-rag eval` |
+| CLI | `typer` + `rich` | `>=0.12` | `pei-rag ingest`, `pei-rag refresh`, `pei-rag ask`, `pei-rag eval` |
 | Tests | `pytest`, `pytest-cov`, `pytest-benchmark`, `respx` | current | `respx` mocks Ollama HTTP; no test may hit the network |
 
 ### 3.1 Model presets
@@ -1177,8 +1177,9 @@ Audit the claim against the full chunk. Return the JSON object now.
 
 Ingestion is a separate, idempotent command (`pei-rag ingest ./data/raw --preset lite`).
 It is never invoked from the request path. It reads local files and, only when `--url` is
-passed, fetches those explicit pages at ingest time (§8.4). `pei-rag ask` never fetches a
-URL.
+passed, fetches those explicit pages at ingest time (§8.4). The operator can re-fetch all
+stored URL sources on demand with `pei-rag refresh [raw_dir] --preset lite` (§8.4).
+`pei-rag ask` never fetches a URL.
 
 ### 8.1 Parse -> sections
 
@@ -1318,6 +1319,16 @@ happens inside the `ingest` command and nowhere else:
   an encoder failure leaves the previous index intact.
   With `--wipe --yes` both collections are dropped and the targeted delete is skipped.
   To refresh a page, re-run `ingest --url`; no `--wipe` is required.
+- Freshness check: `pei-rag refresh [raw_dir] --preset lite` is an on-demand operator
+  command (never the request path). It finds every stored URL source below
+  `<raw_dir>/urls/` from its sidecar `requested_url`, failing closed on a malformed or
+  incomplete sidecar. It calls `fetch_url` on each URL, so the conditional request rules
+  above apply, then runs the normal ingestion pipeline and reports each page as
+  `changed`, `unchanged` or `removed`, plus a summary. Changed pages are re-embedded,
+  removed pages lose their stale chunks, and unchanged pages keep their snapshot and
+  existing chunks without re-embedding. A fetch failure raises `IngestionError` and the
+  command exits 1 before ingestion. When no stored URL source exists, the command prints
+  a message and exits 0 without ingesting.
 - Re-running `pei-rag ingest ./data/raw` without `--url` reuses the stored snapshots and
   their sidecars without network access.
 - The closed-world rule (L7) is unchanged: a URL page becomes a local parent chunk at

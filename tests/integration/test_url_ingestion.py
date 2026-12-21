@@ -18,7 +18,7 @@ from graph.claims import claim_fingerprint
 from ingestion import url_source
 from ingestion.pipeline import ingest_directory
 from ingestion.records import ChildRecord, IngestStats, ParentRecord, Sparse
-from ingestion.url_source import fetch_url
+from ingestion.url_source import fetch_url, refresh_url_sources
 from models import (
     AtomicClaim,
     ExitReason,
@@ -537,6 +537,97 @@ def test_removed_only_refresh_clears_stale_chunks_without_wipe(
     assert indexer.parents == {}
     assert indexer.children == {}
     assert indexer.deleted_calls[-1] == (FINAL_URL, (), REQUESTED_URL)
+
+
+def test_freshness_check_refreshes_and_skips_reembedding_unchanged_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changed_url = "https://docs.example.com/changed"
+    same_url = "https://docs.example.com/same"
+    gone_url = "https://docs.example.com/gone"
+    quote_v2 = "Deleted records remain recoverable for 30 days before permanent removal."
+    pages = {
+        changed_url: PAGE,
+        same_url: PAGE.replace(
+            QUOTE, "Archived records follow a separate schedule for review."
+        ),
+        gone_url: PAGE.replace(
+            QUOTE, "Temporary records are cleared at the end of each quarter."
+        ),
+    }
+    state = {"refresh": False}
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        url = request.full_url
+        if not state["refresh"]:
+            return FakeResponse(
+                pages[url].encode("utf-8"), url, headers={"ETag": '"v1"'}
+            )
+        if url == changed_url:
+            return FakeResponse(
+                PAGE.replace(QUOTE, quote_v2).encode("utf-8"),
+                url,
+                headers={"ETag": '"v2"'},
+            )
+        if url == same_url:
+            raise HTTPError(url, 304, "Not Modified", None, None)
+        raise HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+    dense = FakeDense(cfg.models.embedder.dense_dim)
+    sparse = FakeSparse()
+    indexer = MemoryIndexer()
+    for url in (changed_url, same_url, gone_url):
+        fetch_url(url, tmp_path)
+
+    def ingest() -> IngestStats:
+        return ingest_directory(
+            tmp_path,
+            cfg,
+            counter=WordCounter(),
+            dense=dense,
+            sparse=sparse,
+            indexer=indexer,
+        )
+
+    assert ingest().documents == 3
+    old_parents = {
+        record.parent.requested_url: record.parent
+        for record in indexer.parents.values()
+    }
+    assert set(old_parents) == {changed_url, same_url, gone_url}
+    deletes_before = len(indexer.deleted_calls)
+    dense.calls = 0
+    sparse.calls = 0
+    state["refresh"] = True
+
+    results = refresh_url_sources(tmp_path)
+    assert {result.requested_url: result.status for result in results} == {
+        changed_url: "changed",
+        same_url: "unchanged",
+        gone_url: "removed",
+    }
+
+    stats = ingest()
+
+    assert stats.documents == 1
+    assert dense.calls == 2
+    assert sparse.calls == 1
+    parents = {
+        record.parent.requested_url: record.parent
+        for record in indexer.parents.values()
+    }
+    assert set(parents) == {changed_url, same_url}
+    assert parents[changed_url].parent_id != old_parents[changed_url].parent_id
+    assert quote_v2 in parents[changed_url].text
+    assert parents[same_url].parent_id == old_parents[same_url].parent_id
+    assert parents[same_url].text == old_parents[same_url].text
+    assert set(indexer.deleted_calls[deletes_before:]) == {
+        (changed_url, (), changed_url),
+        (gone_url, (), gone_url),
+    }
 
 
 def test_url_page_below_chunk_minimum_still_raises(

@@ -23,15 +23,20 @@ import contextlib
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from errors import IngestionError
-from ingestion.parser import source_sidecar_for
+from ingestion.parser import (
+    SOURCE_SIDECAR_SUFFIX,
+    source_metadata_for,
+    source_sidecar_for,
+)
 
 MAX_URL_BYTES = 5 * 1024 * 1024
 URL_TIMEOUT_S = 30.0
@@ -174,6 +179,41 @@ def _write_sidecar(sidecar: Path, payload: dict[str, Any]) -> None:
     )
 
 
+def _write_fetch_sidecar(
+    snapshot: Path,
+    *,
+    requested_url: str,
+    source_url: str,
+    old: dict[str, Any],
+    status: int,
+    etag: str | None,
+    last_modified: str | None,
+    content_sha256: str | None,
+    removed: bool = False,
+    unchanged: bool = False,
+    content_changed: bool = False,
+    previous_content_sha256: str | None = None,
+) -> None:
+    """Write one snapshot sidecar with the shared fetch-metadata shape."""
+    _write_sidecar(
+        source_sidecar_for(snapshot),
+        {
+            "source_url": source_url,
+            "requested_url": requested_url,
+            "previous_source_urls": _previous_source_urls(old, source_url),
+            "fetched_at": _now_iso(),
+            "content_sha256": content_sha256,
+            "http_status": status,
+            "etag": etag,
+            "last_modified": last_modified,
+            "removed": removed,
+            "unchanged": unchanged,
+            "content_changed": content_changed,
+            "previous_content_sha256": previous_content_sha256,
+        },
+    )
+
+
 def _record_removed(
     url: str,
     raw_dir: Path,
@@ -184,28 +224,20 @@ def _record_removed(
 ) -> Path | None:
     """Mark an existing snapshot as removed after a 404/410 refresh, else return None."""
     snapshot = snapshot_path_for(url, raw_dir)
-    sidecar = source_sidecar_for(snapshot)
     if not snapshot.is_file():
         return None
-    old = _read_sidecar(sidecar) or {}
-    source_url = _stored_source_url(old, url)
-    previous_source_urls = _previous_source_urls(old, source_url)
-    _write_sidecar(
-        sidecar,
-        {
-            "source_url": source_url,
-            "requested_url": url,
-            "previous_source_urls": previous_source_urls,
-            "fetched_at": _now_iso(),
-            "content_sha256": None,
-            "http_status": status,
-            "etag": etag,
-            "last_modified": last_modified,
-            "removed": True,
-            "unchanged": False,
-            "content_changed": False,
-            "previous_content_sha256": _old_content_sha256(snapshot, old),
-        },
+    old = _read_sidecar(source_sidecar_for(snapshot)) or {}
+    _write_fetch_sidecar(
+        snapshot,
+        requested_url=url,
+        source_url=_stored_source_url(old, url),
+        old=old,
+        status=status,
+        etag=etag,
+        last_modified=last_modified,
+        content_sha256=None,
+        removed=True,
+        previous_content_sha256=_old_content_sha256(snapshot, old),
     )
     return snapshot
 
@@ -219,37 +251,28 @@ def _record_not_modified(
 ) -> Path | None:
     """Keep an existing live snapshot after a 304 refresh, else return None."""
     snapshot = snapshot_path_for(url, raw_dir)
-    sidecar = source_sidecar_for(snapshot)
     if not snapshot.is_file():
         return None
-    old = _read_sidecar(sidecar) or {}
+    old = _read_sidecar(source_sidecar_for(snapshot)) or {}
     if old.get("removed") is True:
         return None
-    source_url = _stored_source_url(old, url)
-    previous_source_urls = _previous_source_urls(old, source_url)
     content_sha256 = _old_content_sha256(snapshot, old)
     if content_sha256 is None:
         return None
-    _write_sidecar(
-        sidecar,
-        {
-            "source_url": source_url,
-            "requested_url": url,
-            "previous_source_urls": previous_source_urls,
-            "fetched_at": _now_iso(),
-            "content_sha256": content_sha256,
-            "http_status": NOT_MODIFIED_STATUS_CODE,
-            "etag": etag if etag is not None else _stored_str(old, "etag"),
-            "last_modified": (
-                last_modified
-                if last_modified is not None
-                else _stored_str(old, "last_modified")
-            ),
-            "removed": False,
-            "unchanged": True,
-            "content_changed": False,
-            "previous_content_sha256": None,
-        },
+    _write_fetch_sidecar(
+        snapshot,
+        requested_url=url,
+        source_url=_stored_source_url(old, url),
+        old=old,
+        status=NOT_MODIFIED_STATUS_CODE,
+        etag=etag if etag is not None else _stored_str(old, "etag"),
+        last_modified=(
+            last_modified
+            if last_modified is not None
+            else _stored_str(old, "last_modified")
+        ),
+        content_sha256=content_sha256,
+        unchanged=True,
     )
     return snapshot
 
@@ -312,7 +335,6 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
     text = _decode(body, charset)
     content_sha256 = _sha256_text(text)
 
-    previous_source_urls = _previous_source_urls(old, final_url)
     old_hash = _old_content_sha256(snapshot, old)
     old_source = _stored_source_url(old, final_url)
     unchanged = (
@@ -326,22 +348,62 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
     if not unchanged:
         snapshot.parent.mkdir(parents=True, exist_ok=True)
         snapshot.write_text(text, encoding="utf-8")
-    _write_sidecar(
-        sidecar,
-        {
-            "source_url": final_url,
-            "requested_url": url,
-            "previous_source_urls": previous_source_urls,
-            "fetched_at": _now_iso(),
-            "content_sha256": content_sha256,
-            "http_status": status,
-            "etag": etag,
-            "last_modified": last_modified,
-            "removed": False,
-            "unchanged": unchanged,
-            "content_changed": content_changed,
-            "previous_content_sha256": old_hash if content_changed else None,
-        },
+    _write_fetch_sidecar(
+        snapshot,
+        requested_url=url,
+        source_url=final_url,
+        old=old,
+        status=status,
+        etag=etag,
+        last_modified=last_modified,
+        content_sha256=content_sha256,
+        unchanged=unchanged,
+        content_changed=content_changed,
+        previous_content_sha256=old_hash if content_changed else None,
     )
     return snapshot
+
+
+@dataclass(frozen=True)
+class UrlRefreshResult:
+    """One stored URL source's outcome after a conditional refresh."""
+
+    requested_url: str
+    status: Literal["changed", "unchanged", "removed"]
+
+
+def stored_source_urls(raw_dir: Path) -> list[str]:
+    """Requested URLs of saved URL snapshots below ``raw_dir``/urls."""
+    url_dir = raw_dir.resolve() / URL_SNAPSHOT_DIR
+    if not url_dir.is_dir():
+        return []
+    urls: list[str] = []
+    for sidecar in sorted(url_dir.glob(f"*{SOURCE_SIDECAR_SUFFIX}")):
+        _, requested_url, _, _, _ = source_metadata_for(sidecar)
+        if requested_url is not None and requested_url not in urls:
+            urls.append(requested_url)
+    return urls
+
+
+def refresh_url_sources(raw_dir: Path) -> list[UrlRefreshResult]:
+    """Refresh every stored URL source with conditional requests and classify it.
+
+    Unchanged pages keep their snapshot and are skipped by ingestion; removed pages
+    write a tombstone; every other result needs ingestion.
+    """
+    results: list[UrlRefreshResult] = []
+    for url in stored_source_urls(raw_dir):
+        snapshot = fetch_url(url, raw_dir)
+        _, _, _, removed, unchanged = source_metadata_for(
+            source_sidecar_for(snapshot)
+        )
+        status: Literal["changed", "unchanged", "removed"]
+        if removed:
+            status = "removed"
+        elif unchanged:
+            status = "unchanged"
+        else:
+            status = "changed"
+        results.append(UrlRefreshResult(requested_url=url, status=status))
+    return results
 

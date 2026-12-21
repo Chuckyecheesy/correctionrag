@@ -11,8 +11,9 @@ import pytest
 import cli
 import graph.build
 import retrieval.hybrid
-from errors import IndexNotReady
+from errors import IndexNotReady, IngestionError
 from ingestion.records import IngestStats
+from ingestion.url_source import UrlRefreshResult
 from models import Telemetry, TraceEvent
 
 
@@ -144,6 +145,92 @@ def test_ingest_url_alone_uses_the_default_raw_dir(
     assert code == 0
     assert captured["fetch"] == ("https://example.com/policy", Path("data/raw"))
     assert captured["raw_dir"] == Path("data/raw")
+
+
+def test_refresh_reports_each_url_and_ingests_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    captured: dict[str, Any] = {}
+    results = [
+        UrlRefreshResult("https://example.com/a", "changed"),
+        UrlRefreshResult("https://example.com/b", "unchanged"),
+        UrlRefreshResult("https://example.com/c", "removed"),
+    ]
+
+    def fake_refresh(raw_dir: Path) -> list[UrlRefreshResult]:
+        captured["raw_dir"] = raw_dir
+        return results
+
+    def fake_ingest(raw_dir: Path, cfg: object, **kwargs: object) -> IngestStats:
+        del cfg, kwargs
+        captured["ingest"] = raw_dir
+        return IngestStats(documents=1, parents=2, children=3)
+
+    monkeypatch.setattr(cli, "refresh_url_sources", fake_refresh)
+    monkeypatch.setattr(cli, "ingest_directory", fake_ingest)
+
+    code = cli.main(["refresh", str(tmp_path)])
+
+    assert code == 0
+    assert captured["raw_dir"] == tmp_path
+    assert captured["ingest"] == tmp_path
+    out = capsys.readouterr().out
+    assert "changed: https://example.com/a" in out
+    assert "unchanged: https://example.com/b" in out
+    assert "removed: https://example.com/c" in out
+    assert "checked 3 URL source(s): 1 changed, 1 unchanged, 1 removed" in out
+    assert "ingested 1 document(s): 2 parents, 3 children" in out
+
+
+def test_refresh_without_stored_url_sources_does_not_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    called: list[int] = []
+    monkeypatch.setattr(cli, "refresh_url_sources", lambda raw_dir: [])
+    monkeypatch.setattr(
+        cli, "ingest_directory", lambda *args, **kwargs: called.append(1)
+    )
+
+    code = cli.main(["refresh", str(tmp_path)])
+
+    assert code == 0
+    assert called == []
+    assert "no stored URL sources" in capsys.readouterr().out
+
+
+def test_refresh_defaults_to_data_raw(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, Path] = {}
+
+    def fake_refresh(raw_dir: Path) -> list[UrlRefreshResult]:
+        captured["raw_dir"] = raw_dir
+        return []
+
+    monkeypatch.setattr(cli, "refresh_url_sources", fake_refresh)
+
+    assert cli.main(["refresh"]) == 0
+    assert captured["raw_dir"] == Path("data/raw")
+    assert "no stored URL sources" in capsys.readouterr().out
+
+
+def test_refresh_reports_a_fetch_failure_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fail(raw_dir: Path) -> list[UrlRefreshResult]:
+        del raw_dir
+        raise IngestionError("could not fetch source URL")
+
+    monkeypatch.setattr(cli, "refresh_url_sources", fail)
+
+    assert cli.main(["refresh", str(tmp_path)]) == 1
+    assert "could not fetch source URL" in capsys.readouterr().err
 
 
 def test_ingest_without_a_dir_or_url_is_a_usage_error() -> None:

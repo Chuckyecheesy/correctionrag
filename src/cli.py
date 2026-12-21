@@ -14,17 +14,19 @@ import argparse
 import json
 import sys
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from config import load_preset
+from config import AppConfig, load_preset
 from errors import PeiRagError
 from ingestion.chunker import BgeTokenCounter
 from ingestion.embedding import FastEmbedSparseEncoder, OllamaDenseEncoder
 from ingestion.indexer import QdrantIndexer
 from ingestion.pipeline import ingest_directory
-from ingestion.url_source import fetch_url
+from ingestion.records import IngestStats
+from ingestion.url_source import fetch_url, refresh_url_sources
 from state import RAGState
 from timing import now_ms
 
@@ -56,6 +58,17 @@ def _parser() -> argparse.ArgumentParser:
     ingest.add_argument(
         "--yes", action="store_true", help="confirm the destructive --wipe"
     )
+    refresh = subcommands.add_parser(
+        "refresh", help="re-fetch stored URL sources and ingest changes"
+    )
+    refresh.add_argument(
+        "raw_dir",
+        nargs="?",
+        type=Path,
+        default=Path("data/raw"),
+        help="directory of source documents (default: data/raw)",
+    )
+    refresh.add_argument("--preset", default="lite", choices=("lite", "full"))
     ask = subcommands.add_parser("ask", help="answer a question from the indexed corpus")
     ask.add_argument("query", help="question to answer")
     ask.add_argument("--preset", default="lite", choices=("lite", "full"))
@@ -70,6 +83,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "ask":
         return _ask(args.query, args.preset, as_json=bool(args.json))
+    if args.command == "refresh":
+        return _refresh(args.raw_dir, args.preset)
     if args.command != "ingest":  # pragma: no cover - argparse enforces the choices
         parser.error(f"unknown command {args.command!r}")
         return 2
@@ -83,13 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         cfg = load_preset(args.preset)
         for url in args.url:
             fetch_url(url, raw_dir)
-        stats = ingest_directory(
+        stats = _run_ingest(
             raw_dir,
             cfg,
-            counter=BgeTokenCounter(cfg.chunking.tokenizer),
-            dense=OllamaDenseEncoder(cfg),
-            sparse=FastEmbedSparseEncoder(cfg),
-            indexer=QdrantIndexer(cfg),
             wipe=bool(args.wipe),
             confirmed=bool(args.yes),
         )
@@ -99,6 +110,50 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(
         f"ingested {stats.documents} document(s): "
+        f"{stats.parents} parents, {stats.children} children"
+    )
+    return 0
+
+
+def _run_ingest(
+    raw_dir: Path,
+    cfg: AppConfig,
+    *,
+    wipe: bool = False,
+    confirmed: bool = False,
+) -> IngestStats:
+    return ingest_directory(
+        raw_dir,
+        cfg,
+        counter=BgeTokenCounter(cfg.chunking.tokenizer),
+        dense=OllamaDenseEncoder(cfg),
+        sparse=FastEmbedSparseEncoder(cfg),
+        indexer=QdrantIndexer(cfg),
+        wipe=wipe,
+        confirmed=confirmed,
+    )
+
+
+def _refresh(raw_dir: Path, preset: str) -> int:
+    """Re-fetch stored URL sources, ingest changes, and report each outcome."""
+    try:
+        cfg = load_preset(preset)
+        results = refresh_url_sources(raw_dir)
+        if not results:
+            print(f"no stored URL sources below {raw_dir}")
+            return 0
+        stats = _run_ingest(raw_dir, cfg)
+    except PeiRagError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    for result in results:
+        print(f"{result.status}: {result.requested_url}")
+    counts = Counter(result.status for result in results)
+    print(
+        f"checked {len(results)} URL source(s): "
+        f"{counts['changed']} changed, {counts['unchanged']} unchanged, "
+        f"{counts['removed']} removed; ingested {stats.documents} document(s): "
         f"{stats.parents} parents, {stats.children} children"
     )
     return 0
