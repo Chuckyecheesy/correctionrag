@@ -37,6 +37,7 @@ class Document(StrictModel):
     source_url: str | None = None  # final http(s) URL of a saved page snapshot
     requested_url: str | None = None  # URL the operator asked to ingest
     previous_source_urls: list[str] = Field(default_factory=list)  # old redirect targets
+    removed: bool = False  # True when a URL refresh returned 404/410 (stale chunks go)
 
 
 class ParentChunk(StrictModel):

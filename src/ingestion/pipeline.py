@@ -61,10 +61,10 @@ def ingest_directory(
     parents: list[ParentChunk] = []
     children: list[ChildChunk] = []
     documents = 0
+    has_removed_source = False
     url_deletions: list[tuple[str, tuple[str, ...], str | None]] = []
     for path in files:
         document = parse_file(path)
-        document_parents, document_children = chunk_document(document, counter, cfg)
         if document.source_url is not None:
             deletion = (
                 document.source_url,
@@ -73,13 +73,18 @@ def ingest_directory(
             )
             if deletion not in url_deletions:
                 url_deletions.append(deletion)
+        if document.removed:
+            # A 404/410 tombstone: delete the old chunks, ingest nothing from it.
+            has_removed_source = True
+            continue
+        document_parents, document_children = chunk_document(document, counter, cfg)
         if not document_parents:
             continue
         documents += 1
         parents.extend(document_parents)
         children.extend(document_children)
 
-    if not parents:
+    if not parents and not has_removed_source:
         raise IngestionError(
             f"no chunk reached {cfg.chunking.parent_tokens} tokens worth keeping "
             f"below {raw_dir}"
@@ -95,9 +100,9 @@ def ingest_directory(
     else:
         indexer.ensure_collections()
 
-    parent_vectors = dense.embed([parent.text for parent in parents])
-    child_dense = dense.embed([child.text for child in children])
-    child_sparse = sparse.embed([child.text for child in children])
+    parent_vectors = dense.embed([parent.text for parent in parents]) if parents else []
+    child_dense = dense.embed([child.text for child in children]) if children else []
+    child_sparse = sparse.embed([child.text for child in children]) if children else []
     if (
         len(parent_vectors) != len(parents)
         or len(child_dense) != len(children)

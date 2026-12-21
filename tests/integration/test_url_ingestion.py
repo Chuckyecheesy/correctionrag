@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request
 
 import pytest
 
 from config import AppConfig, load_preset
+from errors import IngestionError
 from graph.assembly import assemble_answer
 from graph.claims import claim_fingerprint
 from ingestion import url_source
@@ -234,8 +236,13 @@ def test_reingesting_changed_url_replaces_old_chunks_without_wipe(
     old_parent = next(iter(indexer.parents.values())).parent
     assert quote_v2 not in old_parent.text
 
+    before = json.loads(first_snapshot.with_suffix(".source.json").read_text())
     current["html"] = page_v2
     second_snapshot = fetch_url(REQUESTED_URL, tmp_path)
+    drift = json.loads(second_snapshot.with_suffix(".source.json").read_text())
+    assert drift["content_changed"] is True
+    assert drift["previous_content_sha256"] == before["content_sha256"]
+    assert drift["content_sha256"] != before["content_sha256"]
     indexer = _ingest(tmp_path, cfg, indexer)
 
     assert second_snapshot == first_snapshot
@@ -364,3 +371,118 @@ def test_two_requested_urls_capturing_identical_content_keep_separate_chunks(
     assert remaining_b.parent_id == top_b.parent_id
     assert remaining_b.source_url == shared_final
     assert QUOTE in remaining_b.text
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_removed_page_refresh_deletes_stale_chunks_and_keeps_other_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    other_url = "https://docs.example.com/other"
+    other_page = PAGE.replace(QUOTE, "Other policies apply to archived records.")
+    state = {"removed": False}
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del timeout
+        if state["removed"] and request.full_url == REQUESTED_URL:
+            raise HTTPError(request.full_url, status, "Gone", None, None)
+        if request.full_url == REQUESTED_URL:
+            return FakeResponse(PAGE.encode("utf-8"), FINAL_URL)
+        return FakeResponse(other_page.encode("utf-8"), other_url)
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+    indexer = MemoryIndexer()
+
+    fetch_url(REQUESTED_URL, tmp_path)
+    fetch_url(other_url, tmp_path)
+    stats = ingest_directory(
+        tmp_path,
+        cfg,
+        counter=WordCounter(),
+        dense=FakeDense(cfg.models.embedder.dense_dim),
+        sparse=FakeSparse(),
+        indexer=indexer,
+    )
+    assert stats.documents == 2
+    assert len(indexer.parents) == 2
+
+    state["removed"] = True
+    snapshot = fetch_url(REQUESTED_URL, tmp_path)
+    metadata = json.loads(snapshot.with_suffix(".source.json").read_text())
+    assert metadata["removed"] is True
+    assert metadata["http_status"] == status
+
+    stats = ingest_directory(
+        tmp_path,
+        cfg,
+        counter=WordCounter(),
+        dense=FakeDense(cfg.models.embedder.dense_dim),
+        sparse=FakeSparse(),
+        indexer=indexer,
+    )
+    assert stats.documents == 1
+    remaining = next(iter(indexer.parents.values())).parent
+    assert remaining.source_url == other_url
+    assert QUOTE not in remaining.text
+    assert {record.child.parent_id for record in indexer.children.values()} == {
+        remaining.parent_id
+    }
+
+
+def test_removed_only_refresh_clears_stale_chunks_without_wipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = {"removed": False}
+
+    def fake_urlopen(request: Request, timeout: float) -> FakeResponse:
+        del request, timeout
+        if state["removed"]:
+            raise HTTPError(REQUESTED_URL, 404, "Not Found", None, None)
+        return FakeResponse(PAGE.encode("utf-8"), FINAL_URL)
+
+    monkeypatch.setattr(url_source, "urlopen", fake_urlopen)
+    cfg = load_preset("lite")
+
+    fetch_url(REQUESTED_URL, tmp_path)
+    indexer = _ingest(tmp_path, cfg)
+    assert indexer.parents
+
+    state["removed"] = True
+    fetch_url(REQUESTED_URL, tmp_path)
+    stats = ingest_directory(
+        tmp_path,
+        cfg,
+        counter=WordCounter(),
+        dense=FakeDense(cfg.models.embedder.dense_dim),
+        sparse=FakeSparse(),
+        indexer=indexer,
+    )
+
+    assert stats.documents == 0
+    assert indexer.parents == {}
+    assert indexer.children == {}
+    assert indexer.deleted_calls[-1] == (FINAL_URL, (), REQUESTED_URL)
+
+
+def test_url_page_below_chunk_minimum_still_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tiny_url = "https://docs.example.com/tiny"
+    tiny_page = "<html><body><h1>Tiny</h1><p>Too short to keep.</p></body></html>"
+    monkeypatch.setattr(
+        url_source,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(tiny_page.encode("utf-8"), tiny_url),
+    )
+    cfg = load_preset("lite")
+    fetch_url(tiny_url, tmp_path)
+
+    with pytest.raises(IngestionError, match="no chunk reached"):
+        ingest_directory(
+            tmp_path,
+            cfg,
+            counter=WordCounter(),
+            dense=FakeDense(cfg.models.embedder.dense_dim),
+            sparse=FakeSparse(),
+            indexer=MemoryIndexer(),
+        )

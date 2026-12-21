@@ -64,11 +64,21 @@ def _is_http_url(url: str) -> bool:
     return parts.scheme in {"http", "https"} and bool(parts.netloc)
 
 
-def _source_metadata_for(path: Path) -> tuple[str | None, str | None, list[str]]:
-    """Read ``source_url``, ``requested_url`` and old targets; malformed metadata fails."""
+def _optional_str(sidecar: Path, payload: dict[str, Any], key: str) -> None:
+    value = payload.get(key)
+    if value is not None and not isinstance(value, str):
+        raise IngestionError(f"source metadata {sidecar} {key} must be a string or null")
+
+
+def _source_metadata_for(path: Path) -> tuple[str | None, str | None, list[str], bool]:
+    """Read ``source_url``, ``requested_url``, old targets and removal flag.
+
+    Malformed metadata fails closed with ``IngestionError``. Older sidecars without
+    fetch-metadata fields stay valid (defaults: not removed, no hash).
+    """
     sidecar = source_sidecar_for(path)
     if not sidecar.is_file():
-        return None, None, []
+        return None, None, [], False
     try:
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -92,7 +102,34 @@ def _source_metadata_for(path: Path) -> tuple[str | None, str | None, list[str]]
         raise IngestionError(
             f"source metadata {sidecar} previous_source_urls must be http(s) URLs"
         )
-    return source_url, requested_url, list(previous)
+    for key in (
+        "fetched_at",
+        "content_sha256",
+        "etag",
+        "last_modified",
+        "previous_content_sha256",
+    ):
+        _optional_str(sidecar, payload, key)
+    http_status = payload.get("http_status")
+    if http_status is not None and (
+        isinstance(http_status, bool) or not isinstance(http_status, int)
+    ):
+        raise IngestionError(
+            f"source metadata {sidecar} http_status must be an integer or null"
+        )
+    content_changed = payload.get("content_changed", False)
+    if not isinstance(content_changed, bool):
+        raise IngestionError(
+            f"source metadata {sidecar} content_changed must be a boolean"
+        )
+    removed = payload.get("removed", False)
+    if not isinstance(removed, bool):
+        raise IngestionError(f"source metadata {sidecar} removed must be a boolean")
+    if removed and http_status not in {404, 410}:
+        raise IngestionError(
+            f"source metadata {sidecar} removed snapshot needs http_status 404 or 410"
+        )
+    return source_url, requested_url, list(previous), removed
 
 
 def parse_file(path: Path) -> Document:
@@ -126,7 +163,7 @@ def parse_file(path: Path) -> Document:
         raise IngestionError(f"no extractable text in {path}")
 
     title = sections[0].heading_path[-1] if sections[0].heading_path else stem
-    source_url, requested_url, previous_source_urls = _source_metadata_for(path)
+    source_url, requested_url, previous_source_urls, removed = _source_metadata_for(path)
     return Document(
         doc_id=doc_id_for(path, requested_url=requested_url),
         title=title,
@@ -135,6 +172,7 @@ def parse_file(path: Path) -> Document:
         source_url=source_url,
         requested_url=requested_url,
         previous_source_urls=previous_source_urls,
+        removed=removed,
     )
 
 

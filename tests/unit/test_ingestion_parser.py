@@ -152,12 +152,54 @@ def test_source_sidecar_tracks_requested_and_previous_redirect_urls(tmp_path: Pa
     assert document.previous_source_urls == ["https://docs.example.com/old"]
 
 
+def test_source_sidecar_removed_tombstone_marks_document(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "policy.html",
+        "<h1>Retention Policy</h1><p>Deleted records are kept for 21 days.</p>",
+    )
+    path.with_suffix(".source.json").write_text(
+        '{"source_url": "https://docs.example.com/retention", '
+        '"requested_url": "https://docs.example.com/retention", '
+        '"removed": true, "http_status": 410}',
+        encoding="utf-8",
+    )
+
+    assert parse_file(path).removed is True
+
+    path.with_suffix(".source.json").write_text(
+        '{"source_url": "https://docs.example.com/retention", '
+        '"removed": true, "http_status": 200}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(IngestionError, match="http_status 404 or 410"):
+        parse_file(path)
+
+
+def test_malformed_fetch_metadata_fails_closed(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "policy.html",
+        "<h1>Retention Policy</h1><p>Deleted records are kept for 21 days.</p>",
+    )
+    path.with_suffix(".source.json").write_text(
+        '{"source_url": "https://docs.example.com/retention", '
+        '"removed": "yes"}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(IngestionError, match="removed must be a boolean"):
+        parse_file(path)
+
+
 def test_local_files_have_no_source_url(tmp_path: Path) -> None:
     document = parse_file(write(tmp_path, "memo.md", "# Memo\n\nBody text.\n"))
 
     assert document.source_url is None
     assert document.requested_url is None
     assert document.previous_source_urls == []
+    assert document.removed is False
 
 
 def test_url_snapshots_with_identical_content_get_distinct_doc_ids(

@@ -416,6 +416,7 @@ class Document(StrictModel):
     source_url: str | None = None     # final http(s) URL of a saved page snapshot
     requested_url: str | None = None  # URL the operator asked to ingest
     previous_source_urls: list[str] = Field(default_factory=list)  # old redirect targets
+    removed: bool = False             # True when refresh got 404/410; old chunks are deleted
 
 
 class ParentChunk(StrictModel):
@@ -1255,14 +1256,35 @@ happens inside the `ingest` command and nowhere else:
 - `src/ingestion/url_source.py::fetch_url` saves the decoded page under
   `<raw_dir>/urls/<host>_<sha12(url)>.html` and writes a sidecar
   `<name>.source.json` holding `source_url` (the final URL after redirects),
-  `requested_url` (the URL passed to `--url`, which names the snapshot file) and
+  `requested_url` (the URL passed to `--url`, which names the snapshot file),
   `previous_source_urls` (old redirect targets carried forward from the replaced
-  sidecar, excluding the new `source_url`).
-- `parse_file` reads the sidecar into `Document.source_url`, `requested_url` and
-  `previous_source_urls`; the chunker copies `source_url` and `requested_url` onto every
-  `ParentChunk`; the parent payload in Qdrant stores both. A malformed sidecar fails
-  closed with `IngestionError`. Local files with no sidecar have `source_url = None`,
-  `requested_url = None` and `previous_source_urls = []`.
+  sidecar, excluding the new `source_url`), and fetch metadata: `fetched_at` (UTC ISO
+  timestamp), `content_sha256` (sha256 of the stored snapshot text), `http_status`,
+  `etag`, `last_modified`, `removed`, `content_changed`, and `previous_content_sha256`.
+- Snapshot drift: on refresh, the new snapshot hash is compared with the hash of the
+  snapshot being replaced (from the file on disk, or the old sidecar for legacy
+  snapshots). If they differ, the sidecar records `content_changed = true` and
+  `previous_content_sha256 = <old hash>`; if the bytes are unchanged, `content_changed =
+  false` and `previous_content_sha256 = null`. Ingestion replaces the old chunks as
+  described below. The `ETag` and `Last-Modified` headers are recorded when present but
+  no conditional request is sent.
+- Removed pages: a refresh that returns HTTP 404 or 410 for an existing snapshot file
+  does not raise. `fetch_url` writes a tombstone sidecar (`removed = true`, `http_status`
+  set to 404/410, `content_sha256 = null`, `previous_content_sha256` = old hash) and
+  keeps the old snapshot bytes on disk for audit. A first fetch, or a refresh with only
+  a sidecar and no snapshot file, still raises `IngestionError` because there are no
+  snapshot bytes to retire. Ingestion deletes a removed source's stale chunks from both
+  collections without `--wipe`; a removed-only refresh succeeds with 0 documents. A
+  later successful fetch clears the tombstone and records drift relative to the old
+  bytes.
+- `parse_file` reads the sidecar into `Document.source_url`, `requested_url`,
+  `previous_source_urls` and `removed`; the chunker copies `source_url` and
+  `requested_url` onto every `ParentChunk`; the parent payload in Qdrant stores both.
+  Removed documents are not chunked or upserted. A malformed sidecar (including a
+  non-boolean `removed` or a `removed` tombstone whose `http_status` is not 404/410)
+  fails closed with `IngestionError`. Older sidecars without fetch-metadata fields stay
+  valid. Local files with no sidecar have `source_url = None`, `requested_url = None`,
+  `previous_source_urls = []` and `removed = False`.
 - A URL snapshot's `doc_id` hashes the bytes together with `requested_url`, not the bytes
   alone. Two requested URLs that redirect to the same page and capture identical content
   at the same time therefore get distinct `doc_id`, `parent_id` and `child_id` values, so

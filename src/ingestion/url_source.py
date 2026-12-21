@@ -2,8 +2,13 @@
 
 The request path never calls this module: `pei-rag ask` is served only from the stored
 corpus. A snapshot is saved under `<raw_dir>/urls/` as HTML plus a `.source.json` sidecar
-holding the page's final http(s) URL. The sidecar is what makes the Sources link survive a
-later `pei-rag ingest ./data/raw` without network access.
+holding the page's final http(s) URL and fetch metadata (fetch time, content sha256, HTTP
+status, ETag, Last-Modified). The sidecar is what makes the Sources link and drift state
+survive a later `pei-rag ingest ./data/raw` without network access.
+
+On refresh, a changed content hash sets `content_changed` and records the previous hash.
+A 404 or 410 for an existing snapshot writes a removal tombstone (`removed: true`) and
+keeps the old snapshot bytes for audit; ingestion then deletes that source's stale chunks.
 
 Only http and https URLs are accepted. The body is capped so a huge or streaming response
 cannot exhaust memory, and every fetch/decode failure becomes `IngestionError`.
@@ -11,10 +16,13 @@ cannot exhaust memory, and every fetch/decode failure becomes `IngestionError`.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -26,6 +34,7 @@ MAX_URL_BYTES = 5 * 1024 * 1024
 URL_TIMEOUT_S = 30.0
 USER_AGENT = "pei-rag/0.1 (+https://github.com/Chuckyecheesy/correctionrag)"
 URL_SNAPSHOT_DIR = "urls"
+REMOVED_STATUS_CODES = frozenset({404, 410})
 
 _SAFE_HOST_RE = re.compile(r"[^a-z0-9.-]+")
 
@@ -55,16 +64,31 @@ def _decode(body: bytes, charset: str | None) -> str:
         return body.decode("utf-8", errors="replace")
 
 
-def _existing_source_urls(sidecar: Path) -> list[str]:
-    """Old source URLs recorded by the snapshot being replaced (redirect history)."""
+def _now_iso() -> str:
+    return (
+        datetime.now(UTC)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _read_sidecar(sidecar: Path) -> dict[str, Any] | None:
     if not sidecar.is_file():
-        return []
+        return None
     try:
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
-    if not isinstance(payload, dict):
-        return []
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _sidecar_urls(payload: dict[str, Any]) -> list[str]:
+    """Valid http(s) URLs recorded in a sidecar (current target plus old targets)."""
     found: list[object] = []
     previous = payload.get("previous_source_urls")
     if isinstance(previous, list):
@@ -83,11 +107,87 @@ def _existing_source_urls(sidecar: Path) -> list[str]:
     return urls
 
 
+def _previous_source_urls(old: dict[str, Any], source_url: str) -> list[str]:
+    """Old redirect targets carried forward, excluding the new target."""
+    return [url for url in _sidecar_urls(old) if url != source_url]
+
+
+def _old_content_sha256(snapshot: Path, old: dict[str, Any]) -> str | None:
+    """Hash of the snapshot bytes being replaced, from disk or the old sidecar."""
+    if snapshot.is_file():
+        try:
+            return hashlib.sha256(snapshot.read_bytes()).hexdigest()
+        except OSError:
+            pass
+    stored = old.get("content_sha256")
+    return stored if isinstance(stored, str) and stored else None
+
+
+def _response_header(response: object, name: str) -> str | None:
+    headers = getattr(response, "headers", None)
+    getter = getattr(headers, "get", None)
+    value = getter(name) if callable(getter) else None
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _response_status(response: object) -> int:
+    status = getattr(response, "status", None)
+    return status if isinstance(status, int) else 200
+
+
+def _write_sidecar(sidecar: Path, payload: dict[str, Any]) -> None:
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _record_removed(
+    url: str,
+    raw_dir: Path,
+    *,
+    status: int,
+    etag: str | None,
+    last_modified: str | None,
+) -> Path | None:
+    """Mark an existing snapshot as removed after a 404/410 refresh, else return None."""
+    snapshot = snapshot_path_for(url, raw_dir)
+    sidecar = source_sidecar_for(snapshot)
+    if not snapshot.is_file():
+        return None
+    old = _read_sidecar(sidecar) or {}
+    stored_source = old.get("source_url")
+    source_url = url
+    if isinstance(stored_source, str):
+        with contextlib.suppress(IngestionError):
+            source_url = validate_source_url(stored_source)
+    previous_source_urls = _previous_source_urls(old, source_url)
+    _write_sidecar(
+        sidecar,
+        {
+            "source_url": source_url,
+            "requested_url": url,
+            "previous_source_urls": previous_source_urls,
+            "fetched_at": _now_iso(),
+            "content_sha256": None,
+            "http_status": status,
+            "etag": etag,
+            "last_modified": last_modified,
+            "removed": True,
+            "content_changed": False,
+            "previous_content_sha256": _old_content_sha256(snapshot, old),
+        },
+    )
+    return snapshot
+
+
 def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> Path:
     """Fetch one HTML page and store its snapshot plus source-URL sidecar.
 
     The snapshot is parsed by the normal ingestion pipeline; its text is the only evidence
-    later gates can quote.
+    later gates can quote. A 404/410 for an existing snapshot writes a removal tombstone
+    instead of raising, so ingestion can delete that source's stale chunks.
     """
     url = validate_source_url(url)
     request = Request(
@@ -102,32 +202,54 @@ def fetch_url(url: str, raw_dir: Path, *, timeout_s: float = URL_TIMEOUT_S) -> P
             body = response.read(MAX_URL_BYTES + 1)
             final_url = response.geturl()
             charset = response.headers.get_content_charset()
-    except (HTTPError, URLError, OSError, ValueError) as exc:
+            status = _response_status(response)
+            etag = _response_header(response, "ETag")
+            last_modified = _response_header(response, "Last-Modified")
+    except HTTPError as exc:
+        if exc.code in REMOVED_STATUS_CODES:
+            removed = _record_removed(
+                url,
+                raw_dir,
+                status=exc.code,
+                etag=_response_header(exc, "ETag"),
+                last_modified=_response_header(exc, "Last-Modified"),
+            )
+            if removed is not None:
+                return removed
+        raise IngestionError(f"could not fetch source URL {url}: {exc}") from exc
+    except (URLError, OSError, ValueError) as exc:
         raise IngestionError(f"could not fetch source URL {url}: {exc}") from exc
     if len(body) > MAX_URL_BYTES:
         raise IngestionError(
             f"source URL exceeds the {MAX_URL_BYTES}-byte limit: {url}"
         )
     final_url = validate_source_url(final_url)
+    text = _decode(body, charset)
+    content_sha256 = _sha256_text(text)
 
     snapshot = snapshot_path_for(url, raw_dir)
     sidecar = source_sidecar_for(snapshot)
-    previous_source_urls = [
-        old for old in _existing_source_urls(sidecar) if old != final_url
-    ]
+    old = _read_sidecar(sidecar) or {}
+    previous_source_urls = _previous_source_urls(old, final_url)
+    old_hash = _old_content_sha256(snapshot, old)
+    content_changed = old_hash is not None and old_hash != content_sha256
     snapshot.parent.mkdir(parents=True, exist_ok=True)
-    snapshot.write_text(_decode(body, charset), encoding="utf-8")
-    sidecar.write_text(
-        json.dumps(
-            {
-                "source_url": final_url,
-                "requested_url": url,
-                "previous_source_urls": previous_source_urls,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    snapshot.write_text(text, encoding="utf-8")
+    _write_sidecar(
+        sidecar,
+        {
+            "source_url": final_url,
+            "requested_url": url,
+            "previous_source_urls": previous_source_urls,
+            "fetched_at": _now_iso(),
+            "content_sha256": content_sha256,
+            "http_status": status,
+            "etag": etag,
+            "last_modified": last_modified,
+            "removed": False,
+            "content_changed": content_changed,
+            "previous_content_sha256": old_hash if content_changed else None,
+        },
     )
     return snapshot
+

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from email.message import Message
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 import pytest
@@ -16,11 +18,17 @@ from ingestion.url_source import fetch_url
 
 
 class FakeHeaders:
-    def __init__(self, charset: str | None) -> None:
+    def __init__(
+        self, charset: str | None, extra: dict[str, str] | None = None
+    ) -> None:
         self._charset = charset
+        self._extra = extra or {}
 
     def get_content_charset(self) -> str | None:
         return self._charset
+
+    def get(self, name: str, default: str | None = None) -> str | None:
+        return self._extra.get(name, default)
 
 
 class FakeResponse:
@@ -30,10 +38,13 @@ class FakeResponse:
         *,
         url: str,
         charset: str | None = "utf-8",
+        status: int = 200,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self._body = body
         self._url = url
-        self.headers = FakeHeaders(charset)
+        self.status = status
+        self.headers = FakeHeaders(charset, headers)
 
     def read(self, size: int = -1) -> bytes:
         return self._body if size < 0 else self._body[:size]
@@ -55,6 +66,10 @@ HTML = (
 )
 
 
+def _read_metadata(snapshot: Path) -> dict[str, object]:
+    return json.loads(snapshot.with_suffix(".source.json").read_text(encoding="utf-8"))
+
+
 def test_fetch_url_saves_snapshot_and_source_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -74,12 +89,20 @@ def test_fetch_url_saves_snapshot_and_source_sidecar(
     assert snapshot.parent == tmp_path / "urls"
     assert snapshot.suffix == ".html"
     assert snapshot.read_text(encoding="utf-8") == HTML
-    sidecar = snapshot.with_suffix(".source.json")
-    metadata = json.loads(sidecar.read_text(encoding="utf-8"))
+    metadata = _read_metadata(snapshot)
     assert metadata["source_url"] == final
     assert metadata["requested_url"] == requested
     assert metadata["previous_source_urls"] == []
+    assert metadata["http_status"] == 200
+    assert metadata["content_sha256"] == hashlib.sha256(HTML.encode("utf-8")).hexdigest()
+    assert metadata["fetched_at"].endswith("Z")
+    assert metadata["etag"] is None
+    assert metadata["last_modified"] is None
+    assert metadata["removed"] is False
+    assert metadata["content_changed"] is False
+    assert metadata["previous_content_sha256"] is None
     assert parse_file(snapshot).source_url == final
+    assert parse_file(snapshot).removed is False
 
 
 def test_non_http_urls_are_rejected_without_fetching(
@@ -122,3 +145,161 @@ def test_fetch_failure_wraps_as_ingestion_error(
 
     with pytest.raises(IngestionError, match="could not fetch"):
         fetch_url("https://example.com/", tmp_path)
+
+
+def test_fetch_metadata_records_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        url_source,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(
+            HTML.encode("utf-8"),
+            url="https://docs.example.com/retention",
+            headers={
+                "ETag": '"v1"',
+                "Last-Modified": "Mon, 01 Dec 2026 10:00:00 GMT",
+            },
+        ),
+    )
+
+    snapshot = fetch_url("https://docs.example.com/retention", tmp_path)
+    metadata = _read_metadata(snapshot)
+
+    assert metadata["etag"] == '"v1"'
+    assert metadata["last_modified"] == "Mon, 01 Dec 2026 10:00:00 GMT"
+
+
+def test_refresh_detects_changed_and_unchanged_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = {"html": HTML}
+    monkeypatch.setattr(
+        url_source,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(
+            current["html"].encode("utf-8"), url="https://docs.example.com/retention"
+        ),
+    )
+    url = "https://docs.example.com/retention"
+    first = fetch_url(url, tmp_path)
+    first_hash = _read_metadata(first)["content_sha256"]
+
+    fetch_url(url, tmp_path)
+    same = _read_metadata(first)
+    assert same["content_changed"] is False
+    assert same["previous_content_sha256"] is None
+
+    changed_html = HTML.replace("21 days", "30 days")
+    current["html"] = changed_html
+    fetch_url(url, tmp_path)
+    changed = _read_metadata(first)
+    assert changed["content_changed"] is True
+    assert changed["previous_content_sha256"] == first_hash
+    assert changed["content_sha256"] == hashlib.sha256(
+        changed_html.encode("utf-8")
+    ).hexdigest()
+
+    current["html"] = HTML
+    fetch_url(url, tmp_path)
+    again = _read_metadata(first)
+    assert again["content_changed"] is True
+    assert again["previous_content_sha256"] == changed["content_sha256"]
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_refresh_removed_page_writes_tombstone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    url = "https://docs.example.com/retention"
+    monkeypatch.setattr(
+        url_source,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(HTML.encode("utf-8"), url=url),
+    )
+    snapshot = fetch_url(url, tmp_path)
+    old_metadata = _read_metadata(snapshot)
+
+    def gone(request: Request, timeout: float) -> FakeResponse:
+        del request, timeout
+        raise HTTPError(url, status, "Gone", Message(), None)
+
+    monkeypatch.setattr(url_source, "urlopen", gone)
+    assert fetch_url(url, tmp_path) == snapshot
+
+    metadata = _read_metadata(snapshot)
+    assert metadata["removed"] is True
+    assert metadata["http_status"] == status
+    assert metadata["content_sha256"] is None
+    assert metadata["previous_content_sha256"] == old_metadata["content_sha256"]
+    assert metadata["source_url"] == url
+    assert metadata["requested_url"] == url
+    # The old bytes stay on disk for audit; the parser marks the document removed.
+    assert snapshot.read_text(encoding="utf-8") == HTML
+    assert parse_file(snapshot).removed is True
+
+
+def test_first_fetch_404_still_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://docs.example.com/missing"
+
+    def gone(*args: object, **kwargs: object) -> FakeResponse:
+        raise HTTPError(url, 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(url_source, "urlopen", gone)
+
+    with pytest.raises(IngestionError, match="could not fetch"):
+        fetch_url(url, tmp_path)
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_removed_refresh_without_snapshot_file_still_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://docs.example.com/retention"
+    monkeypatch.setattr(
+        url_source,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(HTML.encode("utf-8"), url=url),
+    )
+    snapshot = fetch_url(url, tmp_path)
+    sidecar = snapshot.with_suffix(".source.json")
+    before = sidecar.read_text(encoding="utf-8")
+    snapshot.unlink()
+
+    def gone(request: Request, timeout: float) -> FakeResponse:
+        del request, timeout
+        raise HTTPError(url, 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(url_source, "urlopen", gone)
+
+    with pytest.raises(IngestionError, match="could not fetch"):
+        fetch_url(url, tmp_path)
+    assert not snapshot.exists()
+    assert sidecar.read_text(encoding="utf-8") == before
+
+
+def test_refetch_after_removal_clears_tombstone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://docs.example.com/retention"
+    current: dict[str, object] = {"html": HTML}
+
+    def serve(request: Request, timeout: float) -> FakeResponse:
+        del request, timeout
+        if current["html"] is None:
+            raise HTTPError(url, 410, "Gone", Message(), None)
+        return FakeResponse(str(current["html"]).encode("utf-8"), url=url)
+
+    monkeypatch.setattr(url_source, "urlopen", serve)
+    snapshot = fetch_url(url, tmp_path)
+    current["html"] = None
+    fetch_url(url, tmp_path)
+    assert parse_file(snapshot).removed is True
+
+    current["html"] = HTML.replace("21 days", "45 days")
+    fetch_url(url, tmp_path)
+    metadata = _read_metadata(snapshot)
+    assert metadata["removed"] is False
+    assert metadata["http_status"] == 200
+    assert metadata["content_changed"] is True
+    assert parse_file(snapshot).removed is False
