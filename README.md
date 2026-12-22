@@ -69,7 +69,12 @@ pei-rag eval --dataset faithbench --data data/benchmarks/faithbench.jsonl --limi
 ```
 
 Datasets are local JSONL files with one record per line. They are git-ignored and never
-contain source text in the repository.
+contain source text in the repository. Convert official files with:
+
+```bash
+python scripts/convert_benchmarks.py ragtruth --responses response.jsonl --source-info source_info.jsonl --output data/benchmarks/ragtruth.jsonl
+python scripts/convert_benchmarks.py faithbench --input data_for_release/batch_*.json --output data/benchmarks/faithbench.jsonl
+```
 
 - RAGTruth record: `{"id": "...", "context": "...", "question": "...", "spans":
   [{"text": "...", "label": "hallucinated|faithful", "implicit_true": false}]}`.

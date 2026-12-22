@@ -344,6 +344,7 @@ correctionrag/
 │   ├── download_models.py         # ollama pull + HF warm cache, resumable
 │   ├── check_config_parity.py     # CI gate for L12
 │   ├── check_doc_sync.py          # CI gate for L13: constants vs the three documents
+│   ├── convert_benchmarks.py      # official RAGTruth/FaithBench files -> eval JSONL
 │   ├── ingest.py                  # thin wrapper over ingestion.indexer
 │   └── audit_claims.py            # human-audit sampler for the UCR metric (§18.4)
 │
