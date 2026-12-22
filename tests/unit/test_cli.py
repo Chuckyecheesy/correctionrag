@@ -240,3 +240,72 @@ def test_ingest_without_a_dir_or_url_is_a_usage_error() -> None:
         cli.main(["ingest"])
 
     assert exc.value.code == 2
+
+
+def test_eval_prints_metrics_and_exits_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import benchmarks.runner
+
+    captured: dict[str, Any] = {}
+
+    def fake_run_eval(dataset: str, **kwargs: Any) -> dict[str, Any]:
+        captured["dataset"] = dataset
+        captured["kwargs"] = kwargs
+        return {
+            "dataset": dataset,
+            "gate_a_p99_ms": 1.5,
+            "checks": {},
+            "hard_fail": False,
+        }
+
+    monkeypatch.setattr(benchmarks.runner, "run_eval", fake_run_eval)
+
+    code = cli.main(
+        ["eval", "--dataset", "latency", "--limit", "5", "--seed", "7"]
+    )
+
+    assert code == 0
+    assert captured["dataset"] == "latency"
+    assert captured["kwargs"]["limit"] == 5
+    assert captured["kwargs"]["seed"] == 7
+    out = capsys.readouterr().out
+    assert "gate_a_p99_ms: 1.5000" in out
+    assert "hard_fail: false" in out
+
+
+def test_eval_json_hard_fail_exits_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import benchmarks.runner
+
+    monkeypatch.setattr(
+        benchmarks.runner,
+        "run_eval",
+        lambda dataset, **kwargs: {
+            "dataset": dataset,
+            "checks": {"kappa": {"blocked": True}},
+            "hard_fail": True,
+        },
+    )
+
+    code = cli.main(["eval", "--dataset", "faithbench", "--json"])
+
+    assert code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["hard_fail"] is True
+
+
+def test_eval_reports_dataset_error_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import benchmarks.runner
+
+    def fail(dataset: str, **kwargs: Any) -> dict[str, Any]:
+        del dataset, kwargs
+        raise IngestionError("benchmark dataset not found: data/benchmarks/x.jsonl")
+
+    monkeypatch.setattr(benchmarks.runner, "run_eval", fail)
+
+    assert cli.main(["eval", "--dataset", "ragtruth"]) == 1
+    assert "benchmark dataset not found" in capsys.readouterr().err

@@ -75,6 +75,31 @@ def _parser() -> argparse.ArgumentParser:
     ask.add_argument(
         "--json", action="store_true", help="print the full RAGTrace state as JSON"
     )
+    eval_cmd = subcommands.add_parser(
+        "eval", help="run repeatable benchmark metrics"
+    )
+    eval_cmd.add_argument(
+        "--dataset",
+        default="ragtruth",
+        choices=("ragtruth", "faithbench", "latency"),
+    )
+    eval_cmd.add_argument(
+        "--data",
+        type=Path,
+        default=None,
+        help="JSONL dataset path (default: data/benchmarks/<dataset>.jsonl)",
+    )
+    eval_cmd.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="sample N records, or latency repeats when DATASET=latency",
+    )
+    eval_cmd.add_argument("--seed", type=int, default=None)
+    eval_cmd.add_argument("--preset", default="lite", choices=("lite", "full"))
+    eval_cmd.add_argument(
+        "--json", action="store_true", help="print the report as JSON"
+    )
     return parser
 
 
@@ -85,6 +110,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _ask(args.query, args.preset, as_json=bool(args.json))
     if args.command == "refresh":
         return _refresh(args.raw_dir, args.preset)
+    if args.command == "eval":
+        return _eval(
+            args.dataset,
+            args.preset,
+            data=args.data,
+            limit=args.limit,
+            seed=args.seed,
+            as_json=bool(args.json),
+        )
     if args.command != "ingest":  # pragma: no cover - argparse enforces the choices
         parser.error(f"unknown command {args.command!r}")
         return 2
@@ -159,6 +193,33 @@ def _refresh(raw_dir: Path, preset: str) -> int:
         f"{stats.parents} parents, {stats.children} children"
     )
     return 0
+
+
+def _eval(
+    dataset: str,
+    preset: str,
+    *,
+    data: Path | None,
+    limit: int | None,
+    seed: int | None,
+    as_json: bool,
+) -> int:
+    """Print repeatable benchmark metrics; exit 1 on a hard-fail target."""
+    from benchmarks.report import format_report
+    from benchmarks.runner import run_eval
+
+    try:
+        report = run_eval(
+            dataset, preset=preset, data=data, limit=limit, seed=seed
+        )
+    except PeiRagError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_report(report))
+    return 1 if report.get("hard_fail") is True else 0
 
 
 def _ask(query: str, preset: str, *, as_json: bool) -> int:

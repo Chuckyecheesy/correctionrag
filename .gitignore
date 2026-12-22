@@ -21,5 +21,6 @@ build/
 dist/
 *.egg-info/
 
-# Benchmark output may contain corpus text
+# Benchmark datasets and output may contain corpus text
+data/benchmarks/
 benchmarks/out/

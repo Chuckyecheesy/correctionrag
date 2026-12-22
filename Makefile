@@ -2,6 +2,8 @@
 PYTHON ?= python
 PEI    ?= $(PYTHON) -m cli
 PRESET ?= lite
+DATASET ?= ragtruth
+LIMIT  ?= 150
 
 .DEFAULT_GOAL := help
 
@@ -45,8 +47,8 @@ ingest:  ## make ingest DIR=./data/raw PRESET=lite
 ask:  ## make ask Q="..." PRESET=lite
 	$(PYTHON) -m cli ask "$(Q)" --preset $(PRESET)
 
-eval:  ## make eval DATASET=ragtruth LIMIT=150
-	$(PYTHON) -m cli eval --dataset $(DATASET) --limit $(LIMIT)
+eval:  ## make eval DATASET=ragtruth LIMIT=150 [DATA=path]
+	$(PYTHON) -m cli eval --dataset $(DATASET) --limit $(LIMIT) $(if $(DATA),--data $(DATA))
 
 clean:  ## Remove caches and build output
 	rm -rf .pytest_cache .mypy_cache .ruff_cache build dist *.egg-info htmlcov .coverage

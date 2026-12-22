@@ -45,14 +45,41 @@ and the full pipeline runs locally on the `lite` CPU preset.
 | Specification, operating manual, invariant checklist | ✅ complete (`spec.md`, `CLAUDE.md`, `.cursorrules`) |
 | Data contracts (pydantic v2), constants, config loading | ✅ complete (`src/models.py`, `src/constants.py`, `src/config.py`) |
 | Ingestion, retrieval, gates A/B/C, graph, LLM layer | ✅ complete (`src/ingestion/`, `src/retrieval/`, `src/verification/`, `src/graph/`, `src/llm/`) |
-| CLI: `ingest`, `ask` (plain and `--json` trace) | ✅ complete (`src/cli.py`) |
+| CLI: `ingest`, `refresh`, `ask`, `eval` | ✅ complete (`src/cli.py`) |
 | Model download script | ✅ complete (`scripts/download_models.py`) |
 | Preset parity gate + unit/integration suite | ✅ complete (`scripts/check_config_parity.py`, `pytest -m "not model"`) |
-| Benchmark CLI (`pei-rag eval`) and benchmark modules | 🚧 not implemented yet |
+| Repeatable metrics: `pei-rag eval` (RAGTruth, FaithBench, Gate A latency) | ✅ complete (`src/benchmarks/`) |
 
 Model-dependent release checks (`pytest -m model`) and the `full` GPU preset are run by a
 maintainer on the target hardware, not in CI. Contributions that add benchmark coverage
 and test cases are welcome.
+
+---
+
+## Repeatable metrics
+
+`pei-rag eval` prints measured metrics, a pass/fail line for each release target, and
+exits 1 when a hard-fail limit is crossed. The same dataset, `--limit` and `--seed` give
+the same sample every time.
+
+```bash
+pei-rag eval --dataset latency --limit 200        # Gate A p99 for 4 claims, no models
+pei-rag eval --dataset ragtruth --data data/benchmarks/ragtruth.jsonl --limit 150 --json
+pei-rag eval --dataset faithbench --data data/benchmarks/faithbench.jsonl --limit 150
+```
+
+Datasets are local JSONL files with one record per line. They are git-ignored and never
+contain source text in the repository.
+
+- RAGTruth record: `{"id": "...", "context": "...", "question": "...", "spans":
+  [{"text": "...", "label": "hallucinated|faithful", "implicit_true": false}]}`.
+- FaithBench record: `{"id": "...", "context": "...", "summary": "...", "label":
+  "faithful|unfaithful"}`.
+
+RAGTruth reports hallucination recall, true-claim acceptance and span F1; `implicit_true`
+spans are reported separately. FaithBench reports Cohen's kappa. Spans or sentences that
+cannot form a valid claim are counted as `schema_invalid` and excluded from the rates.
+Only aggregate metrics are printed, never dataset text.
 
 ---
 

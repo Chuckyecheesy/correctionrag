@@ -101,7 +101,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["config", "constants", "models", "errors", "state", "graph", "retrieval", "verification", "ingestion", "llm", "prompts"]
+known-first-party = ["config", "constants", "models", "errors", "state", "graph", "retrieval", "verification", "ingestion", "llm", "prompts", "benchmarks"]
 
 [tool.mypy]
 python_version = "3.11"

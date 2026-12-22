@@ -320,13 +320,25 @@ correctionrag/
 │   │   ├── critic_agent.py        # Gate C
 │   │   └── funnel.py              # A -> B -> C orchestration + outcome
 │   │
-│   └── graph/
+│   ├── graph/
+│   │   ├── __init__.py
+│   │   ├── build.py               # StateGraph wiring, model family assertion
+│   │   ├── nodes.py               # retrieve, rewrite_query, draft_pei, gate nodes, repair
+│   │   ├── draft_validation.py    # per-claim parse, truncation, packets (§10.2)
+│   │   ├── routing.py             # pure conditional-edge functions
+│   │   └── assembly.py            # deterministic answer builder (§12.3)
+│   │
+│   └── benchmarks/
 │       ├── __init__.py
-│       ├── build.py               # StateGraph wiring, model family assertion
-│       ├── nodes.py               # retrieve, rewrite_query, draft_pei, gate nodes, repair
-│       ├── draft_validation.py    # per-claim parse, truncation, packets (§10.2)
-│       ├── routing.py             # pure conditional-edge functions
-│       └── assembly.py            # deterministic answer builder (§12.3)
+│       ├── metrics.py             # rates, span F1, Cohen's kappa, percentiles
+│       ├── claims.py              # context parent + schema-valid claim mapping
+│       ├── records.py             # JSONL loading, seeded sampling, verifier protocol
+│       ├── ragtruth.py            # verifier-mode evaluation
+│       ├── faithbench.py          # claim-level agreement protocol
+│       ├── latency.py             # fixed-batch Gate A p50/p95/p99
+│       ├── verify.py              # real funnel adapter
+│       ├── report.py              # targets and text report
+│       └── runner.py              # eval command runner
 │
 ├── scripts/
 │   ├── download_models.py         # ollama pull + HF warm cache, resumable
@@ -359,12 +371,6 @@ correctionrag/
 │       ├── test_graph_short_circuit.py
 │       ├── test_graph_partial_answer.py
 │       └── test_ingestion_roundtrip.py
-│
-├── benchmarks/
-│   ├── __init__.py
-│   ├── ragtruth.py                # verifier-mode + end-to-end-mode evaluation
-│   ├── faithbench.py              # claim-level agreement protocol
-│   └── report.py                  # JSON -> markdown table for docs/reports/
 │
 └── data/
     ├── raw/                       # user documents (git-ignored)
@@ -2276,8 +2282,11 @@ despite not being stated. The test split holds 450 source instances (150 per tas
 **Protocol.** For each source instance we construct claims from the *annotated spans*
 themselves: `point` = the span text, `exact_quote` = the best-matching sentence of the
 provided context (retrieved by the real pipeline so retrieval error is part of the
-measurement), `interpretation` = the span text again. We then run the funnel and measure
-whether the span is rejected.
+measurement), `interpretation` = the span text again. Verifier mode runs Gates A and B
+and measures whether the span is rejected; Gate C is not run because annotated spans
+carry no separate interpretation for the critic to judge. Spans that cannot form a valid
+`AtomicClaim` (length or field bounds) are reported separately as `schema_invalid` and
+excluded from every rate and confusion count, never silently scored as rejected.
 
 - **Hallucination recall (HR)** — fraction of annotated hallucinated spans the funnel
   rejects. This is the metric that matters: a verifier that passes a hallucination has
@@ -2306,16 +2315,46 @@ release, with the sample seed committed.
 FaithBench (Vectara/FaithJudge line of work) provides ~1,000 human-annotated
 summarization samples across ten LLMs with binary faithfulness labels. Our engine is QA
 oriented and does not summarise, so the use is **claim-level agreement**: split each
-FaithBench summary into sentences, treat each sentence as a `point`, retrieve its best
-context sentence as `exact_quote`, and check whether the funnel's accept/reject agrees
-with the human binary label at the summary level (majority of sentences). Report Cohen's
-κ against the human label, not raw accuracy, because the label distribution is skewed.
+FaithBench summary into sentences, treat each sentence as a `point` and `interpretation`,
+retrieve its best context sentence as `exact_quote`, and check with Gates A and B whether
+the accept/reject agrees with the human binary label at the summary level (strict
+majority of valid sentences). Schema-invalid sentences are reported separately and
+excluded from the vote; a record with no valid sentence is reported as unclassified and
+excluded from the agreement and κ. Report Cohen's κ against the human label, not raw
+accuracy, because the label distribution is skewed.
 
 ### 18.4 Targets
 
-Release targets, measured by `benchmarks/`, tracked per preset. They are goals; the
+Release targets, measured by `src/benchmarks/`, tracked per preset. They are goals; the
 release note must state measured values, and a release that misses a hard target is
 blocked, not annotated.
+
+**Repeatable measurement.** `pei-rag eval --dataset ragtruth|faithbench|latency` runs the
+benchmarks and exits 1 when a hard-fail limit in the table below is crossed. It prints
+only aggregate metrics, never dataset text. `--limit N` samples N records with
+`--seed S` (default `models.seed`), keeping dataset order; the same dataset, limit and
+seed give the same sample. `--json` emits the report object (metadata, metric values,
+per-target check objects and `hard_fail`). `--dataset latency` needs no dataset or model:
+it times a fixed batch of four Gate A claims over a ~6 KB parent for `--limit` repeats
+(default 200) and reports p50, p95 and p99 in milliseconds. Ragtruth and faithbench read
+local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored):
+
+- RAGTruth record: `id`, `context`, optional `question`, and `spans` where each span has
+  `text`, `label` (`hallucinated` or `faithful`) and optional `implicit_true`. Each span
+  becomes a claim with `point = interpretation = span text` and quote = the best-matching
+  context sentence (exact containment wins, then token overlap, earliest wins ties).
+  Verifier mode runs Gates A and B only. Spans that cannot form a valid `AtomicClaim`
+  are counted in `schema_invalid` and excluded from the rates and confusion counts.
+  Hallucination recall is rejected hallucinated spans; true-claim acceptance is accepted
+  faithful spans excluding `implicit_true`; span F1 uses precision over rejected
+  non-implicit spans. `implicit_true` acceptance is reported separately.
+- FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
+  Each valid summary sentence is checked as a claim (`point = interpretation = sentence`,
+  Gates A and B); a summary is predicted faithful only on a strict majority of its valid
+  sentences. `schema_invalid` sentences are counted separately, and a record with no
+  valid sentence is counted in `unclassified` and excluded from agreement and κ. Cohen's
+  kappa is reported against the human label. An undefined rate (zero denominator) is
+  reported as `null` and blocks the run instead of becoming a fake zero.
 
 | Metric | Target | Hard fail |
 |---|---|---|

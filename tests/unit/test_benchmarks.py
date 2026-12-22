@@ -1,0 +1,463 @@
+"""Repeatable benchmark metrics and target checks (spec.md §18)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from benchmarks import faithbench, latency, ragtruth
+from benchmarks.claims import claim_for, parent_for_context
+from benchmarks.metrics import cohen_kappa, percentile, ratio, span_f1
+from benchmarks.records import (
+    Verifier,
+    best_sentence,
+    load_jsonl,
+    sample_records,
+    split_sentences,
+)
+from benchmarks.report import Target, assess_targets, format_report
+from benchmarks.runner import run_eval
+from benchmarks.verify import build_claim_verifier
+from config import load_preset
+from errors import PeiRagError
+from models import AtomicClaim, GateBResult
+from verification import nli_gate
+
+
+def test_undefined_rates_are_none_not_fake_zero() -> None:
+    assert ratio(0, 0) is None
+    assert ratio(1, 4) == 0.25
+
+
+def test_span_f1_handles_degenerate_values() -> None:
+    assert span_f1(None, 0.5) is None
+    assert span_f1(0.0, 0.0) == 0.0
+    assert span_f1(1.0, 0.5) == pytest.approx(2.0 / 3.0)
+
+
+def test_cohen_kappa_respects_skew_and_perfect_agreement() -> None:
+    assert cohen_kappa(10, 10, 0, 0) == 1.0
+    assert cohen_kappa(5, 5, 5, 5) == pytest.approx(0.0)
+    assert cohen_kappa(20, 15, 5, 10) == pytest.approx(0.4)
+    assert cohen_kappa(0, 0, 0, 0) == 0.0
+
+
+def test_percentile_uses_nearest_rank() -> None:
+    values = [float(value) for value in range(1, 101)]
+    assert percentile(values, 50.0) == 50.0
+    assert percentile(values, 99.0) == 99.0
+    with pytest.raises(ValueError, match="at least one value"):
+        percentile([], 99.0)
+
+
+def test_best_sentence_prefers_exact_match_then_earliest_overlap() -> None:
+    context = "Revenue grew 21%. Costs fell 3%. Margin grew 21% in 2021."
+    assert best_sentence(context, "revenue grew 21%") == "Revenue grew 21%."
+    assert best_sentence(context, "Margin grew 21% in 2021.") == (
+        "Margin grew 21% in 2021."
+    )
+    assert best_sentence("", "anything") == ""
+    assert split_sentences("One. Two!  Three? ") == ["One.", "Two!", "Three?"]
+
+
+def test_claim_mapping_uses_the_span_as_interpretation_not_filler() -> None:
+    context = "Revenue grew 21% in 2021 across every region."
+    parent = parent_for_context(context)
+    point = "Revenue grew 21% in 2021."
+
+    claim = claim_for(point, context, parent.parent_id)
+
+    assert claim is not None
+    assert claim.point == point
+    assert claim.interpretation == point
+    assert claim.quote == context
+    assert claim_for("tiny", context, parent.parent_id) is None
+    assert claim_for("x" * 321, context, parent.parent_id) is None
+
+
+def test_jsonl_loader_reports_line_and_validation_errors(tmp_path: Path) -> None:
+    path = tmp_path / "data.jsonl"
+    path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "r1",
+                        "context": "Context sentence.",
+                        "summary": "Summary.",
+                        "label": "faithful",
+                    }
+                ),
+                json.dumps({"id": "r2", "summary": "missing context", "label": "faithful"}),
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(PeiRagError, match=r"data\.jsonl:2: invalid context"):
+        faithbench.load_faithbench(path)
+
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("\n", encoding="utf-8")
+    with pytest.raises(PeiRagError, match="no records"):
+        load_jsonl(empty, faithbench.FaithBenchRecord)
+    with pytest.raises(PeiRagError, match="not found"):
+        faithbench.load_faithbench(tmp_path / "missing.jsonl")
+
+
+def test_sampling_is_seeded_and_keeps_dataset_order() -> None:
+    records = [
+        faithbench.FaithBenchRecord(
+            id=f"r{index}", context="Context.", summary="Summary.", label="faithful"
+        )
+        for index in range(6)
+    ]
+    first = sample_records(records, 3, 42)
+    second = sample_records(records, 3, 42)
+    other = sample_records(records, 3, 7)
+    assert [record.id for record in first] == [record.id for record in second]
+    assert [record.id for record in first] != [record.id for record in other]
+    assert first == sorted(first, key=lambda record: int(record.id[1:]))
+    with pytest.raises(PeiRagError, match="positive"):
+        sample_records(records, 0, 42)
+
+
+def _ragtruth_records() -> list[ragtruth.RAGTruthRecord]:
+    return [
+        ragtruth.RAGTruthRecord.model_validate(
+            {
+                "id": "doc1",
+                "context": (
+                    "OK first fact is true in this report. "
+                    "Nope second fact is false here. "
+                    "Bad invented claim one here. "
+                    "Bad invented claim two here."
+                ),
+                "question": "What is true?",
+                "spans": [
+                    {"text": "Bad invented claim one here.", "label": "hallucinated"},
+                    {"text": "Bad invented claim two here.", "label": "hallucinated"},
+                    {"text": "OK first fact is true in this report.", "label": "faithful"},
+                    {"text": "Nope second fact is false here.", "label": "faithful"},
+                    {
+                        "text": "OK implicit fact is true here.",
+                        "label": "faithful",
+                        "implicit_true": True,
+                    },
+                ],
+            }
+        )
+    ]
+
+
+def _fake_verifier() -> Verifier:
+    def verify(claim: AtomicClaim, context: str) -> bool:
+        del context
+        return claim.point.startswith("OK")
+
+    return verify
+
+
+def test_ragtruth_metrics_and_implicit_true_are_reported_separately() -> None:
+    metrics = ragtruth.evaluate_ragtruth(_ragtruth_records(), _fake_verifier())
+
+    assert metrics.spans == 5
+    assert metrics.evaluated == 5
+    assert metrics.schema_invalid == 0
+    assert metrics.hallucinated == 2
+    assert metrics.faithful == 2
+    assert metrics.implicit_true == 1
+    assert metrics.hallucination_recall == 1.0
+    assert metrics.true_claim_acceptance == 0.5
+    assert metrics.span_precision == pytest.approx(2.0 / 3.0)
+    assert metrics.span_f1 == pytest.approx(0.8)
+    assert metrics.implicit_true_acceptance == 1.0
+
+
+def test_ragtruth_schema_invalid_spans_are_separate_and_not_rejected() -> None:
+    record = ragtruth.RAGTruthRecord.model_validate(
+        {
+            "id": "doc1",
+            "context": (
+                "A context sentence long enough to be a quote here. "
+                "Another context sentence long enough here."
+            ),
+            "spans": [
+                {"text": "tiny", "label": "hallucinated"},
+                {"text": "Valid faithful claim sentence.", "label": "faithful"},
+            ],
+        }
+    )
+    seen: list[str] = []
+
+    def verify(claim: AtomicClaim, context: str) -> bool:
+        del context
+        seen.append(claim.point)
+        return True
+
+    metrics = ragtruth.evaluate_ragtruth([record], verify)
+
+    assert seen == ["Valid faithful claim sentence."]
+    assert metrics.spans == 2
+    assert metrics.evaluated == 1
+    assert metrics.schema_invalid == 1
+    assert metrics.hallucinated == 0
+    assert metrics.hallucination_recall is None
+    assert metrics.true_claim_acceptance == 1.0
+
+
+def test_ragtruth_missing_class_blocks_instead_of_reporting_zero() -> None:
+    record = ragtruth.RAGTruthRecord.model_validate(
+        {
+            "id": "doc1",
+            "context": "Only a hallucinated span is present in this context.",
+            "spans": [
+                {
+                    "text": "Only a hallucinated span is present.",
+                    "label": "hallucinated",
+                }
+            ],
+        }
+    )
+    metrics = ragtruth.evaluate_ragtruth([record], lambda claim, *_: False)
+    assert metrics.hallucination_recall == 1.0
+    assert metrics.true_claim_acceptance is None
+    assert metrics.span_precision == 1.0
+    assert metrics.span_f1 == 1.0
+
+
+def _faithbench_records() -> list[faithbench.FaithBenchRecord]:
+    return [
+        faithbench.FaithBenchRecord(
+            id="good",
+            context=(
+                "OK first detail is true in the report. "
+                "OK second detail is also true."
+            ),
+            summary=(
+                "OK first detail is true in the report. "
+                "OK second detail is also true."
+            ),
+            label="faithful",
+        ),
+        faithbench.FaithBenchRecord(
+            id="bad",
+            context=(
+                "OK first detail is true in the report. "
+                "This detail is unsupported here."
+            ),
+            summary=(
+                "OK first detail is true in the report. "
+                "This detail is unsupported here."
+            ),
+            label="unfaithful",
+        ),
+    ]
+
+
+def test_faithbench_majority_vote_and_kappa() -> None:
+    metrics = faithbench.evaluate_faithbench(_faithbench_records(), _fake_verifier())
+
+    assert metrics.records == 2
+    assert metrics.classified == 2
+    assert metrics.sentences == 4
+    assert metrics.schema_invalid == 0
+    assert metrics.true_positives == 1
+    assert metrics.true_negatives == 1
+    assert metrics.agreement == 1.0
+    assert metrics.kappa == 1.0
+
+
+def test_faithbench_tie_vote_predicts_unfaithful() -> None:
+    record = faithbench.FaithBenchRecord(
+        id="tie",
+        context=(
+            "OK first detail is true in the report. "
+            "This detail is unsupported here."
+        ),
+        summary=(
+            "OK first detail is true in the report. "
+            "This detail is unsupported here."
+        ),
+        label="unfaithful",
+    )
+    metrics = faithbench.evaluate_faithbench([record], _fake_verifier())
+    assert metrics.predicted_faithful == 0
+    assert metrics.true_negatives == 1
+
+
+def test_faithbench_schema_invalid_sentences_and_unclassified_records() -> None:
+    records = [
+        faithbench.FaithBenchRecord(
+            id="mixed",
+            context="A context sentence long enough to be a quote here.",
+            summary="tiny. A valid summary sentence for this record.",
+            label="faithful",
+        ),
+        faithbench.FaithBenchRecord(
+            id="none",
+            context="A context sentence long enough to be a quote here.",
+            summary="tiny.",
+            label="faithful",
+        ),
+    ]
+    metrics = faithbench.evaluate_faithbench(records, lambda *_: True)
+
+    assert metrics.records == 2
+    assert metrics.classified == 1
+    assert metrics.unclassified == 1
+    assert metrics.schema_invalid == 2
+    assert metrics.kappa == 1.0
+    assert metrics.agreement == 1.0
+
+
+def test_gate_a_latency_is_measured_with_fake_clock() -> None:
+    ticks = iter(float(value) / 1000.0 for value in range(100, 200))
+    cfg = load_preset("lite")
+
+    metrics = latency.measure_gate_a_latency(cfg, repeats=3, clock=lambda: next(ticks))
+
+    assert metrics.repeats == 3
+    assert metrics.claims_per_batch == 4
+    assert metrics.gate_a_p50_ms == pytest.approx(1.0)
+    assert metrics.gate_a_p95_ms == pytest.approx(1.0)
+    assert metrics.gate_a_p99_ms == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="positive"):
+        latency.measure_gate_a_latency(cfg, repeats=0)
+
+
+def test_real_gate_a_latency_path_runs_without_models() -> None:
+    metrics = latency.measure_gate_a_latency(load_preset("lite"), repeats=2)
+    assert metrics.gate_a_p99_ms > 0.0
+
+
+def test_targets_assess_values_and_none_as_blocked() -> None:
+    target_min = Target("recall", 0.8, 0.7, "min")
+    assert target_min.assess({"recall": 0.85})["meets_target"] is True
+    assert target_min.assess({"recall": 0.65})["blocked"] is True
+    assert target_min.assess({"recall": None})["blocked"] is True
+    target_max = Target("ms", 5.0, 20.0, "max")
+    assert target_max.assess({"ms": 3.0})["meets_target"] is True
+    assert target_max.assess({"ms": 21.0})["blocked"] is True
+    checks, blocked = assess_targets(
+        {"recall": 0.75}, (Target("recall", 0.8, 0.7, "min"),)
+    )
+    assert checks["recall"]["meets_target"] is False
+    assert blocked is False
+
+
+def test_format_report_prints_checks_and_hard_fail() -> None:
+    checks, blocked = assess_targets(
+        {"gate_a_p99_ms": 25.0}, (Target("gate_a_p99_ms", 5.0, 20.0, "max"),)
+    )
+    text = format_report(
+        {
+            "dataset": "latency",
+            "gate_a_p99_ms": 25.0,
+            "checks": checks,
+            "hard_fail": blocked,
+        }
+    )
+    assert "dataset: latency" in text
+    assert "gate_a_p99_ms: 25.0000" in text
+    assert "BLOCKED" in text
+    assert "hard_fail: true" in text
+
+
+def test_runner_latency_and_missing_dataset(tmp_path: Path) -> None:
+    report = run_eval("latency", limit=2, seed=7)
+    assert report["dataset"] == "latency"
+    assert report["seed"] == 7
+    assert report["claims_per_batch"] == 4
+    assert isinstance(report["checks"], dict)
+
+    with pytest.raises(PeiRagError, match="not found"):
+        run_eval("ragtruth", data=tmp_path / "missing.jsonl")
+    with pytest.raises(PeiRagError, match="unknown dataset"):
+        run_eval("unknown")
+
+
+def test_runner_uses_supplied_verifier_and_sample(tmp_path: Path) -> None:
+    path = tmp_path / "ragtruth.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps(record)
+            for record in [
+                {
+                    "id": f"doc{index}",
+                    "context": (
+                        "Bad claim is present here in context. "
+                        "Good claim is present here."
+                    ),
+                    "spans": [
+                        {
+                            "text": "Bad claim is present here.",
+                            "label": "hallucinated",
+                        },
+                        {
+                            "text": "Good claim is present here.",
+                            "label": "faithful",
+                        },
+                    ],
+                }
+                for index in range(3)
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_eval(
+        "ragtruth",
+        data=path,
+        limit=2,
+        seed=42,
+        verifier=lambda claim, *_: claim.point.startswith("Good"),
+    )
+
+    assert report["records"] == 2
+    assert report["spans"] == 4
+    assert report["hallucination_recall"] == 1.0
+    assert report["true_claim_acceptance"] == 1.0
+    assert report["hard_fail"] is False
+    assert report["schema_invalid"] == 0
+
+
+def test_claim_verifier_uses_gate_a_and_gate_b_without_critic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = load_preset("lite")
+    context = "A context sentence that is long enough to be quoted."
+    parent = parent_for_context(context)
+    claim = claim_for(
+        "A context sentence that is long.", context, parent.parent_id
+    )
+    assert claim is not None
+    assert claim.interpretation == claim.point
+    verify = build_claim_verifier(cfg)
+
+    monkeypatch.setattr(
+        nli_gate,
+        "get_nli",
+        lambda cfg: pytest.fail("Gate A should reject before loading NLI"),
+    )
+    assert verify(claim, "A different context sentence long enough.") is False
+
+    monkeypatch.setattr(nli_gate, "get_nli", lambda cfg: object())
+    monkeypatch.setattr(
+        nli_gate,
+        "score_claims",
+        lambda claims, cfg: [
+            GateBResult(
+                claim_id=claim.claim_id,
+                passed=True,
+                entailment=0.95,
+                neutral=0.04,
+                contradiction=0.01,
+                code="PASS",
+                model_tag="fake",
+            )
+        ],
+    )
+    assert verify(claim, context) is True
