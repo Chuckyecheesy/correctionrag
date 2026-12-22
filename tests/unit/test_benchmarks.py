@@ -257,7 +257,7 @@ def _faithbench_records() -> list[faithbench.FaithBenchRecord]:
     ]
 
 
-def test_faithbench_majority_vote_and_kappa() -> None:
+def test_faithbench_all_sentences_accepted_and_kappa() -> None:
     metrics = faithbench.evaluate_faithbench(_faithbench_records(), _fake_verifier())
 
     assert metrics.records == 2
@@ -270,7 +270,7 @@ def test_faithbench_majority_vote_and_kappa() -> None:
     assert metrics.kappa == 1.0
 
 
-def test_faithbench_tie_vote_predicts_unfaithful() -> None:
+def test_faithbench_one_rejected_sentence_predicts_unfaithful() -> None:
     record = faithbench.FaithBenchRecord(
         id="tie",
         context=(
@@ -279,6 +279,26 @@ def test_faithbench_tie_vote_predicts_unfaithful() -> None:
         ),
         summary=(
             "OK first detail is true in the report. "
+            "This detail is unsupported here."
+        ),
+        label="unfaithful",
+    )
+    metrics = faithbench.evaluate_faithbench([record], _fake_verifier())
+    assert metrics.predicted_faithful == 0
+    assert metrics.true_negatives == 1
+
+
+def test_faithbench_single_rejection_overrides_accepted_sentences() -> None:
+    record = faithbench.FaithBenchRecord(
+        id="mixed",
+        context=(
+            "OK first detail is true in the report. "
+            "OK second detail is also true. "
+            "This detail is unsupported here."
+        ),
+        summary=(
+            "OK first detail is true in the report. "
+            "OK second detail is also true. "
             "This detail is unsupported here."
         ),
         label="unfaithful",

@@ -2318,9 +2318,10 @@ summarization samples across ten LLMs with binary faithfulness labels. Our engin
 oriented and does not summarise, so the use is **claim-level agreement**: split each
 FaithBench summary into sentences, treat each sentence as a `point` and `interpretation`,
 retrieve its best context sentence as `exact_quote`, and check with Gates A and B whether
-the accept/reject agrees with the human binary label at the summary level (strict
-majority of valid sentences). Schema-invalid sentences are reported separately and
-excluded from the vote; a record with no valid sentence is reported as unclassified and
+the accept/reject agrees with the human binary label at the summary level. A summary is
+predicted faithful only when every valid sentence is accepted; one rejected valid
+sentence predicts unfaithful. Schema-invalid sentences are reported separately and
+excluded from the rule; a record with no valid sentence is reported as unclassified and
 excluded from the agreement and κ. Report Cohen's κ against the human label, not raw
 accuracy, because the label distribution is skewed.
 
@@ -2351,8 +2352,8 @@ local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored):
   non-implicit spans. `implicit_true` acceptance is reported separately.
 - FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
   Each valid summary sentence is checked as a claim (`point = interpretation = sentence`,
-  Gates A and B); a summary is predicted faithful only on a strict majority of its valid
-  sentences. `schema_invalid` sentences are counted separately, and a record with no
+  Gates A and B); a summary is predicted faithful only when every valid sentence is
+  accepted. `schema_invalid` sentences are counted separately, and a record with no
   valid sentence is counted in `unclassified` and excluded from agreement and κ. Cohen's
   kappa is reported against the human label. An undefined rate (zero denominator) is
   reported as `null` and blocks the run instead of becoming a fake zero.

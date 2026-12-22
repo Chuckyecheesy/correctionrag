@@ -49,7 +49,7 @@ def load_faithbench(path: Path) -> list[FaithBenchRecord]:
 def evaluate_faithbench(
     records: Sequence[FaithBenchRecord], verify: Verifier
 ) -> FaithBenchMetrics:
-    """Majority vote over valid summary sentences; invalid sentences are separate."""
+    """A summary is faithful only when every valid sentence is accepted."""
     tp = tn = fp = fn = 0
     sentence_count = schema_invalid = classified = 0
     human_faithful = predicted_faithful = 0
@@ -71,7 +71,7 @@ def evaluate_faithbench(
         if valid == 0:
             continue
         classified += 1
-        predicted = accepted * 2 > valid
+        predicted = accepted == valid
         human = record.label == "faithful"
         if predicted:
             predicted_faithful += 1
