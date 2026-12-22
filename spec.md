@@ -2315,14 +2315,20 @@ release, with the sample seed committed.
 
 FaithBench (Vectara/FaithJudge line of work) provides ~1,000 human-annotated
 summarization samples across ten LLMs with binary faithfulness labels. Our engine is QA
-oriented and does not summarise, so the use is **claim-level agreement**: split each
-FaithBench summary into sentences, treat each sentence as a `point` and `interpretation`,
-retrieve its best context sentence as `exact_quote`, and check with Gates A and B whether
-the accept/reject agrees with the human binary label at the summary level. A summary is
-predicted faithful only when every valid sentence is accepted; one rejected valid
-sentence predicts unfaithful. Schema-invalid sentences are reported separately and
-excluded from the rule; a record with no valid sentence is reported as unclassified and
-excluded from the agreement and κ. Report Cohen's κ against the human label, not raw
+oriented and does not summarise, so the use is **claim-level agreement**: map each
+FaithBench summary into standalone clauses, treat each clause as a `point` and
+`interpretation`, retrieve its best context sentence as `exact_quote`, and check with
+Gates A and B whether the accept/reject agrees with the human binary label at the
+summary level. Before scoring, the mapping strips summary boilerplate (`Here is a
+concise summary...`) and meta commentary, drops overview sentences that only count
+entities, resolves ordinal openings (`The first`, `The second`, `The other`) against the
+last subject or quoted title, and splits compound sentences at semicolons and clause
+conjunctions. FaithBench's tokenized source spacing around punctuation, brackets,
+quotes and currency symbols is normalized before quote matching, so quote and parent
+text stay verbatim and readable. A summary is predicted faithful only when every valid
+clause is accepted; one rejected valid clause predicts unfaithful. Schema-invalid
+clauses are reported separately and excluded from the rule; a record with no valid
+clause is reported as unclassified and excluded from the agreement and κ. Report Cohen's κ against the human label, not raw
 accuracy, because the label distribution is skewed.
 
 ### 18.4 Targets
@@ -2351,12 +2357,14 @@ local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored):
   faithful spans excluding `implicit_true`; span F1 uses precision over rejected
   non-implicit spans. `implicit_true` acceptance is reported separately.
 - FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
-  Each valid summary sentence is checked as a claim (`point = interpretation = sentence`,
-  Gates A and B); a summary is predicted faithful only when every valid sentence is
-  accepted. `schema_invalid` sentences are counted separately, and a record with no
-  valid sentence is counted in `unclassified` and excluded from agreement and κ. Cohen's
-  kappa is reported against the human label. An undefined rate (zero denominator) is
-  reported as `null` and blocks the run instead of becoming a fake zero.
+  Boilerplate and meta text is stripped, ordinal references are resolved, and compound
+  sentences are split into clauses. Each valid clause is checked as a claim
+  (`point = interpretation = clause`, Gates A and B) against the normalized context; a
+  summary is predicted faithful only when every valid clause is accepted.
+  `schema_invalid` clauses are counted separately, and a record with no valid clause is
+  counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
+  against the human label. An undefined rate (zero denominator) is reported as `null`
+  and blocks the run instead of becoming a fake zero.
 
 | Metric | Target | Hard fail |
 |---|---|---|

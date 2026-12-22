@@ -308,6 +308,59 @@ def test_faithbench_single_rejection_overrides_accepted_sentences() -> None:
     assert metrics.true_negatives == 1
 
 
+def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
+    summary = (
+        "Here is a concise summary of the passage:\n\n"
+        'The film "Poseidon" grossed $10 million. '
+        "The passage describes two different films. "
+        "The information provided seems to be incorrect or misleading."
+    )
+    assert faithbench.summary_clauses(summary) == [
+        'The film "Poseidon" grossed $10 million.'
+    ]
+
+
+def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
+    summary = (
+        "Veeram is an Indian film title used for two different movies. "
+        "The first is a 2014 Tamil action film directed by Siva, and the second "
+        "is a 2016 epic historical drama directed by Jayaraj."
+    )
+    assert faithbench.summary_clauses(summary) == [
+        "Veeram is a 2014 Tamil action film directed by Siva",
+        "Veeram is a 2016 epic historical drama directed by Jayaraj.",
+    ]
+
+    titled = (
+        'The passage describes two different films titled "Veeram" (Valour). '
+        "The first one is a 2014 Indian Tamil action film directed by Siva."
+    )
+    assert faithbench.summary_clauses(titled) == [
+        "Veeram is a 2014 Indian Tamil action film directed by Siva."
+    ]
+
+    named = (
+        "The passage describes two individuals named Tim Roth. "
+        "The first, Timothy Simon Roth, born on May 14, 1961, is an actor."
+    )
+    assert faithbench.summary_clauses(named) == [
+        "Timothy Simon Roth, born on May 14, 1961, is an actor."
+    ]
+
+    generic = "The film is long. The first is a scene."
+    assert faithbench.summary_clauses(generic) == [
+        "The film is long.",
+        "The first is a scene.",
+    ]
+
+
+def test_faithbench_mapping_normalizes_tokenized_context() -> None:
+    text = "`` Hourglass '' ( Valour ) grossed $ 181,674,817 ."
+    assert faithbench.normalize_context(text) == (
+        '"Hourglass" (Valour) grossed $181,674,817.'
+    )
+
+
 def test_faithbench_schema_invalid_sentences_and_unclassified_records() -> None:
     records = [
         faithbench.FaithBenchRecord(
