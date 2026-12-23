@@ -107,6 +107,16 @@ def test_jsonl_loader_reports_line_and_validation_errors(tmp_path: Path) -> None
         faithbench.load_faithbench(tmp_path / "missing.jsonl")
 
 
+def test_jsonl_loader_validates_file_kind_and_encoding(tmp_path: Path) -> None:
+    with pytest.raises(PeiRagError, match="not a file"):
+        faithbench.load_faithbench(tmp_path)
+
+    bad = tmp_path / "bad.jsonl"
+    bad.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(PeiRagError, match="cannot read benchmark dataset"):
+        faithbench.load_faithbench(bad)
+
+
 def test_sampling_is_seeded_and_keeps_dataset_order() -> None:
     records = [
         faithbench.FaithBenchRecord(
@@ -465,6 +475,8 @@ def test_runner_latency_and_missing_dataset(tmp_path: Path) -> None:
 
     with pytest.raises(PeiRagError, match="not found"):
         run_eval("ragtruth", data=tmp_path / "missing.jsonl")
+    with pytest.raises(PeiRagError, match="does not use --data"):
+        run_eval("latency", data=tmp_path / "unused.jsonl")
     with pytest.raises(PeiRagError, match="unknown dataset"):
         run_eval("unknown")
 

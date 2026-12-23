@@ -264,6 +264,248 @@ def test_faithbench_raw_batches_and_binarized_jsonl(tmp_path: Path) -> None:
     assert records[4]["label"] == "unfaithful"
 
 
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"samples": []}, "no records"),
+        ({"samples": [1]}, "sample 0 must be a JSON object"),
+        ([1], "sample 0 must be a JSON object"),
+        (
+            {
+                "samples": [
+                    {"source": "Context.", "summary": "Summary.", "label": "maybe"}
+                ]
+            },
+            "unsupported label",
+        ),
+        (
+            {
+                "samples": [
+                    {"source": "Context.", "summary": "Summary.", "label": 2}
+                ]
+            },
+            "unsupported label",
+        ),
+        (
+            {"samples": [{"source": "Context.", "summary": "Summary."}]},
+            "missing label and annotations",
+        ),
+        (
+            {
+                "samples": [
+                    {
+                        "source": "Context.",
+                        "summary": "Summary.",
+                        "annotations": "bad",
+                    }
+                ]
+            },
+            "annotations must be a list",
+        ),
+        (
+            {
+                "samples": [
+                    {
+                        "source": "Context.",
+                        "summary": "Summary.",
+                        "annotations": ["bad"],
+                    }
+                ]
+            },
+            "annotation 0 must be an object",
+        ),
+        (
+            {
+                "samples": [
+                    {
+                        "source": "Context.",
+                        "summary": "Summary.",
+                        "annotations": [{}],
+                    }
+                ]
+            },
+            "annotation 0 has no label",
+        ),
+        (
+            {
+                "samples": [
+                    {
+                        "source": "Context.",
+                        "summary": "Summary.",
+                        "annotations": [{"label": [1]}],
+                    }
+                ]
+            },
+            "annotation 0 label items must be strings",
+        ),
+        (
+            {
+                "samples": [
+                    {
+                        "source": "Context.",
+                        "summary": "Summary.",
+                        "annotations": [{"label": 3}],
+                    }
+                ]
+            },
+            "annotation 0 label must be a string or list",
+        ),
+    ],
+)
+def test_converter_rejects_malformed_faithbench_input(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    payload: object,
+    message: str,
+) -> None:
+    batch = tmp_path / "batch.json"
+    batch.write_text(json.dumps(payload), encoding="utf-8")
+    output = tmp_path / "out.jsonl"
+
+    code = converter.main(
+        ["faithbench", "--input", str(batch), "--output", str(output)]
+    )
+
+    assert code == 1
+    assert message in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("responses", "sources", "message"),
+    [
+        (
+            [{"split": "test", "source_id": "s1", "labels": ["bad"], "response": "Text."}],
+            [{"source_id": "s1", "source_info": "Context."}],
+            "RAGTruth record has no id",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "labels": [],
+                    "response": "Text.",
+                }
+            ],
+            [{"source_id": "s1", "source_info": "Context."}],
+            "record 0 has no source_id",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "source_id": "s1",
+                    "labels": ["bad"],
+                    "response": "Text.",
+                }
+            ],
+            [{"source_id": "s1", "source_info": "Context."}],
+            "label 0 must be an object",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "source_id": "s1",
+                    "labels": [{"text": "Text.", "implicit_true": "false"}],
+                    "response": "Text.",
+                }
+            ],
+            [{"source_id": "s1", "source_info": "Context."}],
+            "implicit_true must be a boolean",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "source_id": "s1",
+                    "labels": [{"start": "0", "end": 4}],
+                    "response": "Text.",
+                }
+            ],
+            [{"source_id": "s1", "source_info": "Context."}],
+            "start and end must both be integers",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "source_id": "s1",
+                    "labels": [{"start": 0, "end": 99}],
+                    "response": "Text.",
+                }
+            ],
+            [{"source_id": "s1", "source_info": "Context."}],
+            "outside the response",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "source_id": "s1",
+                    "labels": [],
+                    "response": "Text.",
+                }
+            ],
+            [{"source_info": "Context."}],
+            "record 0 has no source_id",
+        ),
+        (
+            [
+                {
+                    "id": "r1",
+                    "split": "test",
+                    "source_id": "s1",
+                    "labels": [],
+                    "response": "Text.",
+                }
+            ],
+            [
+                {"source_id": "s1", "source_info": "A."},
+                {"source_id": "s1", "source_info": "B."},
+            ],
+            "duplicate source_id",
+        ),
+    ],
+)
+def test_converter_rejects_malformed_ragtruth_input(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    responses: list[dict[str, object]],
+    sources: list[dict[str, object]],
+    message: str,
+) -> None:
+    responses_path = tmp_path / "responses.jsonl"
+    sources_path = tmp_path / "sources.jsonl"
+    _dump_jsonl(responses_path, responses)
+    _dump_jsonl(sources_path, sources)
+    output = tmp_path / "out.jsonl"
+
+    code = converter.main(
+        [
+            "ragtruth",
+            "--split",
+            "all",
+            "--responses",
+            str(responses_path),
+            "--source-info",
+            str(sources_path),
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert code == 1
+    assert message in capsys.readouterr().err
+    assert not output.exists()
+
+
 def test_converter_reports_input_errors(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

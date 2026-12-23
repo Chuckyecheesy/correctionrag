@@ -31,6 +31,8 @@ def run_eval(
 ) -> dict[str, object]:
     if dataset not in _DATASETS:
         raise PeiRagError(f"unknown dataset {dataset!r}")
+    if dataset == "latency" and data is not None:
+        raise PeiRagError("latency eval does not use --data")
     cfg = load_preset(preset)
     chosen_seed = cfg.models.seed if seed is None else seed
     path: Path | None = None

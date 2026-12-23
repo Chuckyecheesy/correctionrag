@@ -2347,7 +2347,11 @@ seed give the same sample. `--json` emits the report object (metadata, metric va
 per-target check objects and `hard_fail`). `--dataset latency` needs no dataset or model:
 it times a fixed batch of four Gate A claims over a ~6 KB parent for `--limit` repeats
 (default 200) and reports p50, p95 and p99 in milliseconds. Ragtruth and faithbench read
-local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored):
+local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored). Dataset loading
+and conversion validate types and required fields explicitly: a malformed line, record,
+label, annotation or source reference fails with the file and line or sample index instead
+of silently dropping input or defaulting a label. Passing `--data` with `latency` is
+rejected. Dataset files:
 
 - RAGTruth record: `id`, `context`, optional `question`, and `spans` where each span has
   `text`, `label` (`hallucinated` or `faithful`) and optional `implicit_true`. Each span

@@ -27,10 +27,16 @@ class Verifier(Protocol):
 
 def load_jsonl(path: Path, model: type[T]) -> list[T]:
     """Parse a strict JSONL dataset and fail with the first bad line number."""
-    if not path.is_file():
+    if not path.exists():
         raise PeiRagError(f"benchmark dataset not found: {path}")
+    if not path.is_file():
+        raise PeiRagError(f"benchmark dataset is not a file: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PeiRagError(f"cannot read benchmark dataset {path}: {exc}") from exc
     records: list[T] = []
-    for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_no, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line:
             continue

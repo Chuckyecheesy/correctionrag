@@ -26,6 +26,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -54,6 +56,17 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+def _faithbench_samples(samples: Sequence[Any], path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for index, sample in enumerate(samples):
+        if not isinstance(sample, dict):
+            raise ValueError(f"{path}: sample {index} must be a JSON object")
+        records.append(sample)
+    if not records:
+        raise ValueError(f"{path}: no records")
+    return records
+
+
 def _read_faithbench(path: Path) -> list[dict[str, Any]]:
     text = path.read_text(encoding="utf-8")
     if not text.strip():
@@ -62,15 +75,15 @@ def _read_faithbench(path: Path) -> list[dict[str, Any]]:
         value = json.loads(text)
     except json.JSONDecodeError:
         return _read_jsonl(path)
-    if isinstance(value, dict) and "samples" in value:
+    if isinstance(value, list):
+        return _faithbench_samples(value, path)
+    if isinstance(value, dict):
+        if "samples" not in value:
+            return [value]
         samples = value["samples"]
         if not isinstance(samples, list):
             raise ValueError(f"{path}: 'samples' must be a list")
-        return [sample for sample in samples if isinstance(sample, dict)]
-    if isinstance(value, list):
-        return [sample for sample in value if isinstance(sample, dict)]
-    if isinstance(value, dict):
-        return [value]
+        return _faithbench_samples(samples, path)
     raise ValueError(f"{path}: expected a JSON object, list, or JSONL")
 
 
@@ -125,27 +138,74 @@ def _sentence_spans(
     return spans
 
 
+def _validation_message(exc: ValidationError) -> str:
+    error = exc.errors()[0]
+    location = ".".join(str(part) for part in error["loc"]) or "record"
+    return f"invalid {location}: {error['msg']}"
+
+
+def _ragtruth_label(
+    label: Mapping[str, Any], response: str, where: str
+) -> tuple[str, bool]:
+    start, end = label.get("start"), label.get("end")
+    if start is not None or end is not None:
+        if (
+            not isinstance(start, int)
+            or isinstance(start, bool)
+            or not isinstance(end, int)
+            or isinstance(end, bool)
+        ):
+            raise ValueError(f"{where}: start and end must both be integers")
+        if not 0 <= start < end <= len(response):
+            raise ValueError(
+                f"{where}: span range {start}..{end} is outside the response"
+            )
+    text = label.get("text")
+    if text is not None and not isinstance(text, str):
+        raise ValueError(f"{where}: text must be a string")
+    if not isinstance(text, str) or not text.strip():
+        if start is None or end is None:
+            raise ValueError(f"{where}: has neither text nor a span range")
+        text = response[start:end]
+    if not text.strip():
+        raise ValueError(f"{where}: resolves to empty text")
+    implicit = label.get("implicit_true", False)
+    if not isinstance(implicit, bool):
+        raise ValueError(f"{where}: implicit_true must be a boolean")
+    return text, implicit
+
+
 def _ragtruth_record(record: Mapping[str, Any]) -> dict[str, object]:
+    raw_id = record.get("id")
+    if raw_id is None or str(raw_id).strip() == "":
+        raise ValueError("RAGTruth record has no id")
+    record_id = str(raw_id)
+    where = f"RAGTruth record {record_id}"
     response = record.get("response")
     if not isinstance(response, str):
-        raise ValueError("RAGTruth record has no response text")
+        raise ValueError(f"{where}: has no response text")
     context = record.get("reference")
     if not isinstance(context, str) or not context.strip():
-        context = _source_text(record.get("source_info"))
-    labels = record.get("labels") or []
-    if not isinstance(labels, list):
-        raise ValueError("RAGTruth labels must be a list")
-    label_items = [label for label in labels if isinstance(label, dict)]
+        try:
+            context = _source_text(record.get("source_info"))
+        except ValueError as exc:
+            raise ValueError(f"{where}: {exc}") from exc
+    labels_value = record.get("labels")
+    if labels_value is None:
+        labels_value = []
+    if not isinstance(labels_value, list):
+        raise ValueError(f"{where}: labels must be a list")
+    label_items: list[dict[str, Any]] = []
+    for index, label in enumerate(labels_value):
+        if not isinstance(label, dict):
+            raise ValueError(f"{where}: label {index} must be an object")
+        label_items.append(label)
+    label_pairs = [
+        _ragtruth_label(label, response, f"{where}: label {index}")
+        for index, label in enumerate(label_items)
+    ]
     spans = _sentence_spans(response, label_items)
-    for label in label_items:
-        text = label.get("text")
-        if not isinstance(text, str) or not text.strip():
-            start, end = label.get("start"), label.get("end")
-            if isinstance(start, int) and isinstance(end, int):
-                text = response[start:end]
-        if not isinstance(text, str) or not text.strip():
-            continue
-        implicit = bool(label.get("implicit_true", False))
+    for text, implicit in label_pairs:
         spans.append(
             {
                 "text": text,
@@ -154,17 +214,17 @@ def _ragtruth_record(record: Mapping[str, Any]) -> dict[str, object]:
             }
         )
     if not spans:
-        raise ValueError("RAGTruth record produced no spans")
-    record_id = record.get("id")
-    if record_id is None or str(record_id) == "":
-        raise ValueError("RAGTruth record has no id")
+        raise ValueError(f"{where}: produced no spans")
     converted = {
-        "id": str(record_id),
+        "id": record_id,
         "context": context,
         "question": _source_question(record),
         "spans": spans,
     }
-    return RAGTruthRecord.model_validate(converted).model_dump(mode="json")
+    try:
+        return RAGTruthRecord.model_validate(converted).model_dump(mode="json")
+    except ValidationError as exc:
+        raise ValueError(f"{where}: {_validation_message(exc)}") from exc
 
 
 def _ragtruth_merged(records: Iterable[Mapping[str, Any]]) -> list[dict[str, object]]:
@@ -195,16 +255,23 @@ def convert_ragtruth(
         return _ragtruth_merged(records)
     if responses is None or source_info is None:
         raise ValueError("ragtruth needs --input or both --responses and --source-info")
-    sources = {
-        str(record["source_id"]): record
-        for record in _read_jsonl(source_info)
-        if "source_id" in record
-    }
+    sources: dict[str, dict[str, Any]] = {}
+    for index, record in enumerate(_read_jsonl(source_info)):
+        source_id = record.get("source_id")
+        if source_id is None or str(source_id).strip() == "":
+            raise ValueError(f"{source_info}: record {index} has no source_id")
+        key = str(source_id)
+        if key in sources:
+            raise ValueError(f"{source_info}: duplicate source_id {key!r}")
+        sources[key] = record
     converted: list[dict[str, object]] = []
-    for response in _read_jsonl(responses):
+    for index, response in enumerate(_read_jsonl(responses)):
         if split != "all" and response.get("split") != split:
             continue
-        source_id = str(response.get("source_id"))
+        raw_source_id = response.get("source_id")
+        if raw_source_id is None or str(raw_source_id).strip() == "":
+            raise ValueError(f"{responses}: record {index} has no source_id")
+        source_id = str(raw_source_id)
         if source_id not in sources:
             raise ValueError(
                 f"response {response.get('id')} references unknown source {source_id}"
@@ -216,31 +283,45 @@ def convert_ragtruth(
     return converted
 
 
-def _faithbench_label(sample: Mapping[str, Any]) -> str:
+def _faithbench_label(sample: Mapping[str, Any], where: str) -> str:
     if "label" in sample:
         raw = sample["label"]
         if isinstance(raw, bool):
             return "faithful" if raw else "unfaithful"
-        if isinstance(raw, int):
+        if isinstance(raw, int) and raw in (0, 1):
             return "faithful" if raw == 1 else "unfaithful"
-        text = str(raw).strip().casefold()
-        if text in {"faithful", "unfaithful"}:
-            return text
-        if text in {"1", "true"}:
-            return "faithful"
-        if text in {"0", "false"}:
-            return "unfaithful"
-    annotations = sample.get("annotations") or []
+        if isinstance(raw, str):
+            text = raw.strip().casefold()
+            if text in {"faithful", "1", "true"}:
+                return "faithful"
+            if text in {"unfaithful", "0", "false"}:
+                return "unfaithful"
+        raise ValueError(f"{where}: unsupported label {raw!r}")
+    if "annotations" not in sample:
+        raise ValueError(f"{where}: missing label and annotations")
+    annotations = sample["annotations"]
+    if not isinstance(annotations, list):
+        raise ValueError(f"{where}: annotations must be a list")
     labels: list[str] = []
-    if isinstance(annotations, list):
-        for annotation in annotations:
-            if not isinstance(annotation, dict):
-                continue
-            raw_labels = annotation.get("label")
-            if isinstance(raw_labels, list):
-                labels.extend(str(item) for item in raw_labels)
-            elif raw_labels is not None:
-                labels.append(str(raw_labels))
+    for index, annotation in enumerate(annotations):
+        if not isinstance(annotation, dict):
+            raise ValueError(f"{where}: annotation {index} must be an object")
+        if "label" not in annotation:
+            raise ValueError(f"{where}: annotation {index} has no label")
+        raw_labels = annotation.get("label")
+        if isinstance(raw_labels, list):
+            for item in raw_labels:
+                if not isinstance(item, str):
+                    raise ValueError(
+                        f"{where}: annotation {index} label items must be strings"
+                    )
+                labels.append(item)
+        elif isinstance(raw_labels, str):
+            labels.append(raw_labels)
+        else:
+            raise ValueError(
+                f"{where}: annotation {index} label must be a string or list"
+            )
     hallucinated = any(
         label.casefold().startswith("unwanted")
         or "questionable" in label.casefold()
@@ -253,14 +334,15 @@ def _faithbench_label(sample: Mapping[str, Any]) -> str:
 def _faithbench_record(
     sample: Mapping[str, Any], path: Path, index: int
 ) -> dict[str, object]:
+    where = f"{path}: sample {index}"
     context = sample.get("source")
     if context is None:
         context = sample.get("context")
     if not isinstance(context, str) or not context.strip():
-        raise ValueError(f"{path}: sample {index} has no source text")
+        raise ValueError(f"{where}: has no source text")
     summary = sample.get("summary")
     if not isinstance(summary, str) or not summary.strip():
-        raise ValueError(f"{path}: sample {index} has no summary")
+        raise ValueError(f"{where}: has no summary")
     raw_id = sample.get("id")
     if raw_id is None:
         raw_id = sample.get("sample_id")
@@ -270,9 +352,12 @@ def _faithbench_record(
         "id": str(raw_id),
         "context": context,
         "summary": summary,
-        "label": _faithbench_label(sample),
+        "label": _faithbench_label(sample, where),
     }
-    return FaithBenchRecord.model_validate(converted).model_dump(mode="json")
+    try:
+        return FaithBenchRecord.model_validate(converted).model_dump(mode="json")
+    except ValidationError as exc:
+        raise ValueError(f"{where}: {_validation_message(exc)}") from exc
 
 
 def convert_faithbench(paths: Sequence[Path]) -> list[dict[str, object]]:
