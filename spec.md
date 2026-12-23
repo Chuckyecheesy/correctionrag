@@ -2320,7 +2320,9 @@ FaithBench summary into standalone clauses, treat each clause as a `point` and
 `interpretation`, retrieve its best context sentence as `exact_quote`, and check with
 Gates A and B whether the accept/reject agrees with the human binary label at the
 summary level. Before scoring, the mapping strips summary boilerplate (`Here is a
-concise summary...`) and meta commentary, drops overview sentences that only count
+concise summary...`) and meta commentary, including self-correction notes and pure meta
+sentences such as statements that no passage exists or that text was added to the prompt,
+drops overview sentences that only count
 entities, resolves ordinal openings (`The first`, `The second`, `The other`) against the
 last subject or quoted title, and splits compound sentences at semicolons and clause
 conjunctions. FaithBench's tokenized source spacing around punctuation, brackets,

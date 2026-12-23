@@ -66,7 +66,12 @@ _META = re.compile(
     r"^this (?:means|suggests|indicates) that\b|"
     r"\b(?:two|three) (?:different |separate )?"
     r"(?:films|movies|individuals|entities|actresses|actors)\b|"
-    r"\bused for (?:two|three) different\b"
+    r"\bused for (?:two|three) different\b|"
+    r"^\(?\s*note:\s|"
+    r"^this has been corrected in the summary\b|"
+    r"^this information was added in the original prompt\b|"
+    r"^there is no (?:passage|additional context)\b|"
+    r"^you asked me to summarize\b"
     r")",
     re.IGNORECASE,
 )

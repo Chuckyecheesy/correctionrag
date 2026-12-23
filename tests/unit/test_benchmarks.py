@@ -308,6 +308,23 @@ def test_faithbench_single_rejection_overrides_accepted_sentences() -> None:
     assert metrics.true_negatives == 1
 
 
+def test_faithbench_mapping_strips_leftover_meta_clauses() -> None:
+    summary = (
+        "The carcass has been buried. "
+        "This has been corrected in the summary. "
+        "This information was added in the original prompt but is not "
+        "present in the provided passage. "
+        "There is no passage provided. "
+        "There is no additional context or connection provided. "
+        "You asked me to summarize a passage, but you didn't provide one. "
+        "( Note: The actual numbers for cases and deaths are missing in the "
+        "provided passage.)"
+    )
+    assert faithbench.summary_clauses(summary) == ["The carcass has been buried."]
+    kept = "In the provided passage, Morton scored four goals."
+    assert faithbench.summary_clauses(kept) == [kept]
+
+
 def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
     summary = (
         "Here is a concise summary of the passage:\n\n"
