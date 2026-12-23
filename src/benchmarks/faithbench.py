@@ -71,7 +71,8 @@ _META = re.compile(
     r"^this has been corrected in the summary\b|"
     r"^this information was added in the original prompt\b|"
     r"^there is no (?:passage|additional context)\b|"
-    r"^you asked me to summarize\b"
+    r"^you asked me to summarize\b|"
+    r":\s*\n\s*(?:\(?\d+[.)]|[-*•])\s*$"
     r")",
     re.IGNORECASE,
 )

@@ -335,6 +335,18 @@ def test_faithbench_mapping_strips_leftover_meta_clauses() -> None:
     assert faithbench.summary_clauses(kept) == [kept]
 
 
+def test_faithbench_mapping_strips_list_leadins_not_listed_facts() -> None:
+    leadin = (
+        "The passage describes two distinct topics:\n\n"
+        "1. The first film was released in 2014."
+    )
+    assert faithbench.summary_clauses(leadin) == [
+        "The first film was released in 2014."
+    ]
+    kept = "As of February 22, 2020:\n- Cases were confirmed in China."
+    assert faithbench.summary_clauses(kept) == [kept]
+
+
 def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
     summary = (
         "Here is a concise summary of the passage:\n\n"
