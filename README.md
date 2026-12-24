@@ -184,7 +184,7 @@ pytest -m "not model"                   # CI suite
 
 ```bash
 pip install -e ".[dev]"
-make check        # parity + lint + strict types + tests
+make check        # parity + doc sync + lint + strict types + tests + coverage gate
 ```
 
 ---
