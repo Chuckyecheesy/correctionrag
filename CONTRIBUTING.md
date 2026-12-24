@@ -10,8 +10,9 @@ changes start.
 2. [`CLAUDE.md`](CLAUDE.md) — operating manual: repo map, commands, the 11 invariants.
 3. [`.cursorrules`](.cursorrules) — the same laws, condensed.
 
-Where to start: the "🚧 not implemented yet" rows in the README. Each maps to a section of
-`spec.md` with the contracts and algorithms already written out.
+Where to start: pick an open issue, or add a benchmark or test case for a failure you can
+reproduce. `spec.md §19.1` lists the mandatory test matrix, and the README's
+"30-second story" table points to the gates, the graph and the benchmark suite.
 
 ---
 

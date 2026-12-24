@@ -11,6 +11,27 @@ No hosted APIs. No telemetry. Corpus, index and models stay on disk.
 
 ---
 
+## The 30-second story
+
+- **The problem:** open-weight models invent facts, and a prompt that says "do not
+  hallucinate" cannot prove a sentence came from the document.
+- **The fix:** every answer is built from atomic claims that pass three gates. Gate A
+  proves the quote is verbatim and the numbers match (pure Python). Gate B checks that
+  the quote entails the point (local NLI model). Gate C checks the interpretation against
+  the full chunk (critic from a different model family). A claim that fails is dropped.
+- **What runs today:** the full pipeline on the `lite` CPU preset (`pei-rag ingest`,
+  `ask`, `eval`), plus repeatable RAGTruth, FaithBench and Gate A latency metrics. The
+  contracts and non-model suite need no models or network: `make check`.
+
+| I want to... | Start here |
+|---|---|
+| Use the engine | [Quickstart for users](#quickstart-for-users) |
+| Understand the guarantees | [`spec.md`](spec.md), then [`CLAUDE.md`](CLAUDE.md) |
+| Review the code | `src/verification/` (gates), `src/graph/` (funnel and assembly), `src/benchmarks/` (metrics) |
+| Contribute | [`CONTRIBUTING.md`](CONTRIBUTING.md), then `make check` |
+
+---
+
 ## Why not just prompt the model better
 
 An 8B model at `temperature=0` with a "do not hallucinate" instruction still hallucinates.
