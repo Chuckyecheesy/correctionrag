@@ -6,6 +6,10 @@ probabilities, which is exactly what the gate is allowed to depend on.
 
 from __future__ import annotations
 
+import contextlib
+import sys
+from types import ModuleType, SimpleNamespace
+
 import pytest
 
 from config import AppConfig, load_preset
@@ -144,6 +148,13 @@ def test_b5_uninformative_labels_raise() -> None:
         resolve_label_indices({0: "LABEL_0", 1: "LABEL_1", 2: "LABEL_2"})
 
 
+def test_b5_labels_must_resolve_to_distinct_indices() -> None:
+    with pytest.raises(ModelLabelError, match="distinct indices"):
+        resolve_label_indices(
+            {0: "entailment_neutral", 1: "entailment", 2: "contradiction"}
+        )
+
+
 # --------------------------------------------------------------------- window/batching
 
 
@@ -219,6 +230,145 @@ def test_release_drops_the_classifier_and_the_next_verification_reloads_it(
     assert nli_gate.get_nli(cfg) is not first
     assert built == [cfg.models.nli.tag, cfg.models.nli.tag]
     nli_gate.release_nli()
+
+
+def test_nli_classifier_loads_models_and_scores_a_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise the transformers wrapper with fake modules; no model is loaded."""
+    loaded: dict[str, object] = {}
+    dtype_marker = object()
+
+    class FakeEncoded(dict[str, object]):
+        def to(self, device: str) -> FakeEncoded:
+            loaded["encoded_device"] = device
+            return self
+
+    class FakeTokenizer:
+        @classmethod
+        def from_pretrained(cls, tag: str) -> FakeTokenizer:
+            loaded["tokenizer_tag"] = tag
+            return cls()
+
+        def encode(self, text: str, add_special_tokens: bool = False) -> list[str]:
+            assert add_special_tokens is False
+            return text.split()
+
+        def __call__(
+            self,
+            premises: list[str],
+            hypotheses: list[str],
+            **kwargs: object,
+        ) -> FakeEncoded:
+            loaded["encoded"] = {
+                "premises": premises,
+                "hypotheses": hypotheses,
+                **kwargs,
+            }
+            return FakeEncoded(input_ids=[[1]])
+
+    class FakeRow:
+        def __init__(self, values: list[float]) -> None:
+            self.values = values
+
+        def tolist(self) -> list[float]:
+            return self.values
+
+    class FakeProbabilities:
+        def __init__(self, rows: list[list[float]]) -> None:
+            self.rows = rows
+
+        def __iter__(self) -> object:
+            return iter(FakeRow(row) for row in self.rows)
+
+    class FakeLogits:
+        def __init__(self, rows: list[list[float]]) -> None:
+            self.rows = rows
+
+        def softmax(self, dim: int) -> FakeLogits:
+            assert dim == -1
+            return self
+
+        def float(self) -> FakeLogits:
+            return self
+
+        def cpu(self) -> FakeProbabilities:
+            return FakeProbabilities(self.rows)
+
+    class FakeModel:
+        def __init__(self) -> None:
+            self.config = SimpleNamespace(
+                id2label={0: "contradiction", 1: "neutral", 2: "entailment"}
+            )
+
+        def to(self, device: str) -> FakeModel:
+            loaded["model_device"] = device
+            return self
+
+        def eval(self) -> FakeModel:
+            loaded["evaluated"] = True
+            return self
+
+        def __call__(self, **encoded: object) -> SimpleNamespace:
+            loaded["model_input"] = encoded
+            # Index order: contradiction, neutral, entailment.
+            return SimpleNamespace(logits=FakeLogits([[0.1, 0.2, 0.7]]))
+
+    def fake_model_from_pretrained(tag: str, torch_dtype: object) -> FakeModel:
+        loaded["model_tag"] = tag
+        loaded["dtype"] = torch_dtype
+        return FakeModel()
+
+    fake_torch = ModuleType("torch")
+    fake_torch.bfloat16 = dtype_marker
+    fake_torch.inference_mode = contextlib.nullcontext
+    fake_transformers = ModuleType("transformers")
+    fake_transformers.AutoTokenizer = SimpleNamespace(
+        from_pretrained=FakeTokenizer.from_pretrained
+    )
+    fake_transformers.AutoModelForSequenceClassification = SimpleNamespace(
+        from_pretrained=fake_model_from_pretrained
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+
+    scorer = nli_gate.NliClassifier("fake/nli", "cpu", "bfloat16", max_length=128)
+
+    assert loaded["tokenizer_tag"] == "fake/nli"
+    assert loaded["model_tag"] == "fake/nli"
+    assert loaded["dtype"] is dtype_marker
+    assert loaded["model_device"] == "cpu"
+    assert loaded["evaluated"] is True
+    assert scorer.tag == "fake/nli"
+    assert scorer.max_length == 128
+    assert scorer.indices == {"entailment": 2, "neutral": 1, "contradiction": 0}
+    assert scorer.count_tokens("one two three") == 3
+
+    outputs = scorer.score_batch([("Quote one.", "Point one.")])
+
+    assert outputs == [NliOutput(entailment=0.7, neutral=0.2, contradiction=0.1)]
+    assert loaded["encoded_device"] == "cpu"
+    assert loaded["encoded"] == {
+        "premises": ["Quote one."],
+        "hypotheses": ["Point one."],
+        "truncation": False,
+        "max_length": 128,
+        "padding": True,
+        "return_tensors": "pt",
+    }
+    assert loaded["model_input"] == {"input_ids": [[1]]}
+
+
+def test_score_batch_mismatch_raises_instead_of_shifting_results(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class EmptyNli(FakeNli):
+        def score_batch(self, pairs: list[tuple[str, str]]) -> list[NliOutput]:
+            del pairs
+            return []
+
+    with pytest.raises(ValueError, match="cannot be matched"):
+        run_gate(monkeypatch, cfg, [make_claim()], EmptyNli())
 
 
 def test_batches_respect_the_configured_batch_size(
