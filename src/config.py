@@ -12,6 +12,7 @@ run with nothing but pydantic and PyYAML installed.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,7 +23,12 @@ from errors import ConfigError, ModelFamilyCollision, PresetParityError
 from models import StrictModel
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CONFIG_DIR = REPO_ROOT / "config"
+_INSTALLED_CONFIG_DIR = Path(sys.prefix) / "share" / "pei-rag" / "config"
+CONFIG_DIR = (
+    REPO_ROOT / "config"
+    if (REPO_ROOT / "config").is_dir()
+    else _INSTALLED_CONFIG_DIR
+)
 PRESETS: tuple[str, ...] = ("lite", "full")
 
 _ABSENT = "<absent>"

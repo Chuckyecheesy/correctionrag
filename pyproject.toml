@@ -73,7 +73,7 @@ pei-rag = "cli:main"
 package-dir = { "" = "src" }
 # Top-level modules. Extend as state.py / cli.py land; subpackages (graph, retrieval,
 # verification, ingestion, llm, prompts) are picked up by packages.find below.
-py-modules = ["constants", "config", "models", "errors", "state", "cli"]
+py-modules = ["constants", "config", "models", "errors", "state", "timing", "cli"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -81,6 +81,10 @@ where = ["src"]
 [tool.setuptools.package-data]
 # The prompt templates are data files, not modules: they must ship inside the wheel.
 prompts = ["*.md"]
+
+[tool.setuptools.data-files]
+# Preset YAML lives at the repository root; ship it so a non-editable install works.
+"share/pei-rag/config" = ["config/lite.yaml", "config/full.yaml"]
 
 # ---------------------------------------------------------------------------- tooling
 
@@ -110,6 +114,8 @@ mypy_path = "src"
 # src/ is the package-dir root, so a file has one module name (``errors``), not two.
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
+# transformers ships stubs with untyped from_pretrained; do not fail a clean install on them.
+untyped_calls_exclude = ["transformers"]
 
 # Heavy optional runtime deps are not installed for the contract suite (no torch in CI),
 # so the checker cannot read their stubs. They are imported lazily; the transports that
