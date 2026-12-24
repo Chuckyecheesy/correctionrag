@@ -7,7 +7,7 @@ LIMIT  ?= 150
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev test test-model lint fmt typecheck parity docsync check ingest ask eval clean
+.PHONY: help install dev test test-model coverage lint fmt typecheck parity docsync check ingest ask eval clean
 
 help:  ## Show this list
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -18,8 +18,11 @@ install:  ## Runtime dependencies only
 dev:  ## Runtime + test/lint/type dependencies
 	$(PYTHON) -m pip install -e ".[dev]"
 
-test:  ## CI suite: no models, no network, 90% coverage gate on verification + graph
-	$(PYTHON) -m pytest -m "not model" --cov=verification --cov=graph --cov-report=term-missing --cov-fail-under=90
+test:  ## CI suite: no models, no network
+	$(PYTHON) -m pytest -m "not model"
+
+coverage:  ## Coverage gate; the Gate A timing test runs outside tracing overhead
+	$(PYTHON) -m pytest -m "not model" -k "not stays_under_five_milliseconds" --cov=verification --cov=graph --cov-report=term-missing --cov-fail-under=90
 
 test-model:  ## Human-run, both presets, before a release
 	$(PYTHON) -m pytest -m model
@@ -39,7 +42,7 @@ parity:  ## lite/full config parity gate (must exit 0)
 docsync:  ## spec/CLAUDE/.cursorrules vs src/constants.py (must exit 0)
 	$(PYTHON) scripts/check_doc_sync.py
 
-check: parity docsync lint typecheck test  ## Everything CI runs
+check: parity docsync lint typecheck test coverage  ## Everything CI runs
 
 ingest:  ## make ingest DIR=./data/raw PRESET=lite
 	$(PYTHON) -m cli ingest $(DIR) --preset $(PRESET)
