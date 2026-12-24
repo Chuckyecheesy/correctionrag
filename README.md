@@ -32,6 +32,21 @@ No hosted APIs. No telemetry. Corpus, index and models stay on disk.
 
 ---
 
+## Results at a glance
+
+Measured on the `lite` CPU preset (Python 3.12.10, macOS arm64). Commands, outputs,
+and resume-ready bullets are in [`RESULTS.md`](RESULTS.md).
+
+| Check | Measured result |
+|---|---|
+| Non-model test suite | 371 passed |
+| Coverage gate (`verification/` + `graph/`) | 97.09% |
+| Gate A p99, 4 claims | 9.18 ms (target ≤ 5 ms: missed; hard fail > 20 ms: not crossed) |
+| FaithBench, 750 records, `lite`, seed 42 | κ 0.1671, agreement 0.7126 (target ≥ 0.60: missed; hard fail < 0.40) |
+| Non-editable install | works; enforced by the CI job `package install (non-editable)` |
+
+---
+
 ## Why not just prompt the model better
 
 An 8B model at `temperature=0` with a "do not hallucinate" instruction still hallucinates.
