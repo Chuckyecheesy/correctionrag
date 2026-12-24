@@ -205,8 +205,7 @@ def _eval(
     as_json: bool,
 ) -> int:
     """Print repeatable benchmark metrics; exit 1 on a hard-fail target."""
-    from benchmarks.report import format_report
-    from benchmarks.runner import run_eval
+    from benchmarks import format_report, run_eval
 
     try:
         report = run_eval(

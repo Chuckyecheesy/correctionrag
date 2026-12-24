@@ -332,6 +332,7 @@ correctionrag/
 │       ├── __init__.py
 │       ├── metrics.py             # rates, span F1, Cohen's kappa, percentiles
 │       ├── claims.py              # context parent + schema-valid claim mapping
+│       ├── convert.py             # official RAGTruth/FaithBench files -> eval JSONL
 │       ├── records.py             # JSONL loading, seeded sampling, verifier protocol
 │       ├── ragtruth.py            # verifier-mode evaluation
 │       ├── faithbench.py          # claim-level agreement protocol
@@ -344,7 +345,7 @@ correctionrag/
 │   ├── download_models.py         # ollama pull + HF warm cache, resumable
 │   ├── check_config_parity.py     # CI gate for L12
 │   ├── check_doc_sync.py          # CI gate for L13: constants vs the three documents
-│   ├── convert_benchmarks.py      # official RAGTruth/FaithBench files -> eval JSONL
+│   ├── convert_benchmarks.py      # CLI wrapper for benchmarks.convert
 │   ├── ingest.py                  # thin wrapper over ingestion.indexer
 │   └── audit_claims.py            # human-audit sampler for the UCR metric (§18.4)
 │
@@ -2371,6 +2372,17 @@ rejected. Dataset files:
   counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
   against the human label. An undefined rate (zero denominator) is reported as `null`
   and blocks the run instead of becoming a fake zero.
+
+**Public Python API.** Callers import from the `benchmarks` package, not from its
+submodules. `benchmarks.__all__` re-exports `run_eval`, `format_report`, `Target` and
+`assess_targets`; the dataset types and evaluators `RAGTruthRecord`, `RAGTruthSpan`,
+`load_ragtruth`, `evaluate_ragtruth`, `RAGTruthMetrics`, `FaithBenchRecord`,
+`load_faithbench`, `evaluate_faithbench`, `FaithBenchMetrics`, `summary_clauses` and
+`normalize_context`; `measure_gate_a_latency` and `LatencyMetrics`;
+`build_claim_verifier`, `Verifier` and `sample_records`; the metric helpers `ratio`,
+`span_f1`, `cohen_kappa` and `percentile`; and the converters `convert_ragtruth`,
+`convert_faithbench` and `write_jsonl`. `scripts/convert_benchmarks.py` is only the CLI
+wrapper around those converters.
 
 | Metric | Target | Hard fail |
 |---|---|---|

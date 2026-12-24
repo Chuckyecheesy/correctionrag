@@ -86,6 +86,18 @@ spans are reported separately. FaithBench reports Cohen's kappa. Spans or senten
 cannot form a valid claim are counted as `schema_invalid` and excluded from the rates.
 Only aggregate metrics are printed, never dataset text.
 
+Python callers import the same operations from the `benchmarks` package, not from its
+submodules:
+
+```python
+from pathlib import Path
+
+from benchmarks import convert_faithbench, format_report, run_eval, write_jsonl
+
+report = run_eval("faithbench", data=Path("data/benchmarks/faithbench.jsonl"))
+print(format_report(report))
+```
+
 ---
 
 ## Quickstart for users

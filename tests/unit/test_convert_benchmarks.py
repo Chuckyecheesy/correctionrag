@@ -39,6 +39,23 @@ def _read_jsonl(path: Path) -> list[dict[str, object]]:
     ]
 
 
+def test_converters_are_available_from_the_public_package(tmp_path: Path) -> None:
+    import benchmarks
+
+    source = tmp_path / "samples.jsonl"
+    _dump_jsonl(
+        source,
+        [{"source": "Context one is present.", "summary": "Summary one.", "label": 1}],
+    )
+    records = benchmarks.convert_faithbench([source])
+    output = tmp_path / "out" / "faithbench.jsonl"
+
+    assert benchmarks.write_jsonl(output, records) == 1
+    (record,) = _read_jsonl(output)
+    assert record["label"] == "faithful"
+    assert record["context"] == "Context one is present."
+
+
 def test_ragtruth_raw_pair_converts_annotations_and_faithful_sentences(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import benchmarks
 from benchmarks import faithbench, latency, ragtruth
 from benchmarks.claims import claim_for, parent_for_context
 from benchmarks.metrics import cohen_kappa, percentile, ratio, span_f1
@@ -24,6 +25,17 @@ from config import load_preset
 from errors import PeiRagError
 from models import AtomicClaim, GateBResult
 from verification import nli_gate
+
+
+def test_public_api_exposes_callers_without_internal_imports() -> None:
+    assert sorted(benchmarks.__all__) == list(benchmarks.__all__)
+    for name in benchmarks.__all__:
+        assert hasattr(benchmarks, name), name
+    assert benchmarks.run_eval is run_eval
+    assert benchmarks.format_report is format_report
+    assert benchmarks.evaluate_faithbench is faithbench.evaluate_faithbench
+    assert benchmarks.evaluate_ragtruth is ragtruth.evaluate_ragtruth
+    assert benchmarks.measure_gate_a_latency is latency.measure_gate_a_latency
 
 
 def test_undefined_rates_are_none_not_fake_zero() -> None:

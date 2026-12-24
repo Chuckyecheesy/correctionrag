@@ -245,7 +245,7 @@ def test_ingest_without_a_dir_or_url_is_a_usage_error() -> None:
 def test_eval_prints_metrics_and_exits_zero(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import benchmarks.runner
+    import benchmarks
 
     captured: dict[str, Any] = {}
 
@@ -259,7 +259,7 @@ def test_eval_prints_metrics_and_exits_zero(
             "hard_fail": False,
         }
 
-    monkeypatch.setattr(benchmarks.runner, "run_eval", fake_run_eval)
+    monkeypatch.setattr(benchmarks, "run_eval", fake_run_eval)
 
     code = cli.main(
         ["eval", "--dataset", "latency", "--limit", "5", "--seed", "7"]
@@ -277,10 +277,10 @@ def test_eval_prints_metrics_and_exits_zero(
 def test_eval_json_hard_fail_exits_one(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import benchmarks.runner
+    import benchmarks
 
     monkeypatch.setattr(
-        benchmarks.runner,
+        benchmarks,
         "run_eval",
         lambda dataset, **kwargs: {
             "dataset": dataset,
@@ -299,13 +299,13 @@ def test_eval_json_hard_fail_exits_one(
 def test_eval_reports_dataset_error_without_a_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import benchmarks.runner
+    import benchmarks
 
     def fail(dataset: str, **kwargs: Any) -> dict[str, Any]:
         del dataset, kwargs
         raise IngestionError("benchmark dataset not found: data/benchmarks/x.jsonl")
 
-    monkeypatch.setattr(benchmarks.runner, "run_eval", fail)
+    monkeypatch.setattr(benchmarks, "run_eval", fail)
 
     assert cli.main(["eval", "--dataset", "ragtruth"]) == 1
     assert "benchmark dataset not found" in capsys.readouterr().err
