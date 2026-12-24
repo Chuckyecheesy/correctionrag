@@ -64,5 +64,5 @@ jobs:
       - name: Types (strict)
         run: mypy --strict src
 
-      - name: Tests (no models, no network)
-        run: pytest -m "not model"
+      - name: Tests with coverage (no models, no network)
+        run: pytest -m "not model" --cov=verification --cov=graph --cov-report=term-missing --cov-fail-under=90

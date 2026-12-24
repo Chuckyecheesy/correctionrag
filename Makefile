@@ -18,8 +18,8 @@ install:  ## Runtime dependencies only
 dev:  ## Runtime + test/lint/type dependencies
 	$(PYTHON) -m pip install -e ".[dev]"
 
-test:  ## CI suite: no models, no network
-	$(PYTHON) -m pytest -m "not model"
+test:  ## CI suite: no models, no network, 90% coverage gate on verification + graph
+	$(PYTHON) -m pytest -m "not model" --cov=verification --cov=graph --cov-report=term-missing --cov-fail-under=90
 
 test-model:  ## Human-run, both presets, before a release
 	$(PYTHON) -m pytest -m model

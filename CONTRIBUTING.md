@@ -39,12 +39,12 @@ Checks that define "done" here:
 
 ```bash
 python scripts/check_config_parity.py   # exits 0
-pytest -m "not model"                   # green, coverage >= 90% on src/verification + src/graph/routing.py
+pytest -m "not model" --cov=verification --cov=graph --cov-fail-under=90  # coverage gate
 ruff check .
 mypy --strict src
 ```
 
-`make check` runs all four.
+`make check` runs all four, and CI uses the same commands.
 
 ---
 
