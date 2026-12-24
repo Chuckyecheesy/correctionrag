@@ -69,3 +69,24 @@ jobs:
 
       - name: Coverage gate (no models, no network)
         run: pytest -m "not model" -k "not stays_under_five_milliseconds" --cov=verification --cov=graph --cov-report=term-missing --cov-fail-under=90
+
+  package:
+    name: package install (non-editable)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package without editable mode
+        run: |
+          python -m pip install --upgrade pip
+          # Minimal deps for the latency eval; --no-deps keeps torch out of this job.
+          python -m pip install "pydantic>=2.7,<3" "PyYAML>=6.0,<7" "rapidfuzz>=3.9,<4"
+          python -m pip install --no-deps .
+
+      - name: Smoke test installed CLI
+        run: pei-rag eval --dataset latency --limit 5

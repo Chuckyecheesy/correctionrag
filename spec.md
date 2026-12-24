@@ -2504,7 +2504,9 @@ Model-dependent tests are marked `@pytest.mark.model` and excluded from CI by de
 
 ## 20. Reproducibility and release checklist
 
-1. `pip install -e ".[dev]"` succeeds on a clean 3.11 and 3.12 environment.
+1. `pip install -e ".[dev]"` succeeds on a clean 3.11 and 3.12 environment. A
+   non-editable `pip install .` also works: CI installs the package without editable mode
+   and runs `pei-rag eval --dataset latency --limit 5` from it.
 2. `python scripts/download_models.py --preset lite` pulls the three tags and warms the
    HF cache; `data/models.lock` records resolved digests.
 3. `pei-rag ingest ./data/raw --preset lite` builds both collections; `--wipe` requires
