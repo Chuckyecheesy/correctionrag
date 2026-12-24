@@ -41,12 +41,14 @@ Checks that define "done" here:
 python scripts/check_config_parity.py   # exits 0
 pytest -m "not model"                   # green
 pytest -m "not model" -k "not stays_under_five_milliseconds" \
-  --cov=verification --cov=graph --cov-fail-under=90   # coverage >= 90%
+  --cov=verification --cov=graph --cov-fail-under=90   # >= 90% on verification/ and graph/
 ruff check .
 mypy --strict src
 ```
 
-`make check` runs all five, and CI uses the same commands.
+`make check` runs all five, and CI uses the same commands. The coverage gate is on
+`verification/` and `graph/` together; the release checklist requires at least 90% on
+`verification/` and `graph/routing.py`.
 
 ---
 

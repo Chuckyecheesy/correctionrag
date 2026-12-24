@@ -391,8 +391,9 @@ without over-refusal alongside it — refusing more "improves" UCR and destroys 
 
 A change is complete only when all of these hold:
 
-1. `pytest -m "not model"` green; coverage ≥ 90% on `src/verification/` and
-   `src/graph/routing.py`.
+1. `make check` green; it enforces ≥ 90% coverage on `src/verification/` and `src/graph/`,
+   with the Gate A timing test outside coverage tracing. Release requires ≥ 90% coverage
+   on `src/verification/` and `src/graph/routing.py`.
 2. `ruff check .` and `mypy --strict src` clean.
 3. `python scripts/check_config_parity.py` and `python scripts/check_doc_sync.py` exit 0.
 4. Any threshold or limit you touched is updated in `config/lite.yaml`,

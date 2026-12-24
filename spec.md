@@ -2509,9 +2509,10 @@ Model-dependent tests are marked `@pytest.mark.model` and excluded from CI by de
    HF cache; `data/models.lock` records resolved digests.
 3. `pei-rag ingest ./data/raw --preset lite` builds both collections; `--wipe` requires
    `--yes`; optional `--url` fetches explicit pages at ingest time only (§8.4).
-4. `pytest -m "not model"` green, coverage ≥ 90% on `verification/` and `graph/routing.py`;
-   CI measures `verification/` and `graph/` with the Gate A timing test excluded (coverage
-   tracing slows it) and fails the run below 90%.
+4. `pytest -m "not model"` green. The implementation gate (`make check` and CI) enforces
+   ≥ 90% coverage on `verification/` and `graph/`, with the Gate A timing test excluded
+   from coverage tracing because tracing slows it. The release checklist requires ≥ 90%
+   coverage on `verification/` and `graph/routing.py`.
 5. `ruff check` and `mypy --strict src` clean.
 6. `python scripts/check_config_parity.py` and `python scripts/check_doc_sync.py` exit 0.
 7. `pei-rag ask` on three fixture questions yields the three expected `exit_reason`s

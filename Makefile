@@ -21,7 +21,7 @@ dev:  ## Runtime + test/lint/type dependencies
 test:  ## CI suite: no models, no network
 	$(PYTHON) -m pytest -m "not model"
 
-coverage:  ## Coverage gate; the Gate A timing test runs outside tracing overhead
+coverage:  ## Coverage gate: >= 90% on verification/ and graph/; Gate A timing test excluded
 	$(PYTHON) -m pytest -m "not model" -k "not stays_under_five_milliseconds" --cov=verification --cov=graph --cov-report=term-missing --cov-fail-under=90
 
 test-model:  ## Human-run, both presets, before a release
