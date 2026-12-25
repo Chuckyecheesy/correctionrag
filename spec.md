@@ -1684,7 +1684,7 @@ NUMBER_RE = re.compile(
 
 YEAR_RE = re.compile(r"(?<![\w.])(?:1[89]\d{2}|2[01]\d{2})(?![\w.])")
 
-ENTITY_TOKEN_RE = re.compile(r"[A-Z][A-Za-z0-9]*(?:[.'-][A-Za-z0-9]+)*")
+ENTITY_TOKEN_RE = re.compile(r"(?<!\w)[A-Z][A-Za-z0-9]*(?:[.'-][A-Za-z0-9]+)*")
 CONNECTORS = {"of", "the", "and", "for", "de", "van", "von", "&"}
 ```
 
@@ -1696,6 +1696,9 @@ Canonicalisation:
   `SCALAR`; none -> `SCALAR`.
 - Atom key = `(Decimal.normalize(), unit_class)`. Comparison is exact Decimal equality —
   **no tolerance**. A verifier that accepts "about 12%" for "12%" is not a verifier.
+- Representation-only normalisation: an abbreviated year range (`2007 -- 11`, `2007-08`)
+  expands to its full year (`2011`, `2008`); a small spelled-out integer in the parent
+  (`two`) matches the same digit (`2`). Values still compare exactly.
 - **Years** are a subset of numbers: `YEAR_RE` tags a bare four-digit integer in
   `[1000, 2999]` with no unit as `year` for reporting, and it is compared under the same
   exact-Decimal rule. There is no separate year tolerance — `2020` never equals `2021`
@@ -1706,12 +1709,17 @@ Canonicalisation:
   cannot be proven to be a share of the same whole. Both exclusions are fail-closed and
   documented in the failure `detail` so a human can see why a correct-looking claim failed.
 
-Entity extraction: tokenise `point + interpretation`; a token is entity-like if
-`ENTITY_TOKEN_RE` matches and it is not in the `COMMON_SENTENCE_WORDS` allowlist. Build maximal spans across `CONNECTORS`. For each span, require **every
-non-connector token** to appear in `normalize(parent.text)` with word boundaries,
-case-insensitively. Rationale: a source often introduces an acronym in one sentence and
-uses it later, so whole-span containment would produce false failures; per-token presence
-proves the entity exists without demanding the same phrasing.
+Entity extraction: tokenise `point + interpretation` with diacritics folded; a token is
+entity-like if `ENTITY_TOKEN_RE` matches and neither it nor its clitic base is in the
+`COMMON_SENTENCE_WORDS` allowlist. Build maximal spans across `CONNECTORS`. For each span,
+require **every non-connector token** to appear in `normalize(parent.text)` with word
+boundaries, case-insensitively, after the same diacritic folding. Matching is
+representation-only: a claim possessive (`Omura's`) matches `Omura`, `Omura's`, or
+`Omura 's`; a hyphenated span (`Russia-Turkey`) may be satisfied when every part appears;
+the left word boundary prevents `16E` from producing an entity token `E`. Rationale: a
+source often introduces an acronym in one sentence and uses it later, so whole-span
+containment would produce false failures; per-token presence proves the entity exists
+without demanding the same phrasing.
 
 Failure -> `FACT_PARITY_MISMATCH` with `missing_atoms` populated
 (`["12%", "2021", "Berlin"]`). `evidence_missing = True` when every missing atom is

@@ -177,6 +177,153 @@ def test_a4_invented_entity_is_not_an_evidence_gap(cfg: AppConfig) -> None:
     assert result.evidence_missing is False
 
 
+ENTITY_INTERP = "The claim is checked against the parent text."
+
+
+def test_a4_possessive_entity_matches_base_and_spaced_parent(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " The Omura 's whale was found on a beach.")
+
+    result = gate_a(
+        make_claim(
+            point="Omura's whale was found on a beach.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
+def test_a4_missing_possessive_entity_still_fails(cfg: AppConfig) -> None:
+    result = gate_a(
+        make_claim(
+            point="Dracone's car spun on the track.",
+            interpretation=ENTITY_INTERP,
+        ),
+        make_parent(),
+        cfg,
+    )
+
+    assert result.passed is False
+    (failure,) = result.failures
+    assert failure.code == GateACode.FACT_PARITY_MISMATCH
+    assert "Dracone's" in failure.missing_atoms
+
+
+def test_a4_diacritics_are_folded_for_entity_matching(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " Franc\u0327ois E\u0301tienne was a ruler.")
+
+    result = gate_a(
+        make_claim(
+            point="François Etienne was a ruler.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
+def test_a4_clitics_and_common_sentence_words_are_not_entities(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " The plan was delayed.")
+
+    result = gate_a(
+        make_claim(
+            point="It's noted that initially the plan was delayed.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
+def test_a4_entity_token_needs_a_word_boundary(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " The road has exits 16E and 17 near Secaucus.")
+
+    result = gate_a(
+        make_claim(
+            point="The road has exits 16E and 17 near Secaucus.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
+def test_a4_hyphenated_span_can_match_its_parts(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " Russia and Turkey relations worsened after it.")
+
+    result = gate_a(
+        make_claim(
+            point="Russia-Turkey relations worsened after it.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
+def test_a4_spelled_out_number_in_parent_matches_digit(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " The series ran for two seasons on CBS.")
+
+    result = gate_a(
+        make_claim(
+            point="The series ran for 2 seasons on CBS.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
+def test_a4_wrong_spelled_out_number_still_fails(cfg: AppConfig) -> None:
+    parent = make_parent(PARENT_TEXT + " The series ran for three seasons on CBS.")
+
+    result = gate_a(
+        make_claim(
+            point="The series ran for 2 seasons on CBS.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is False
+    (failure,) = result.failures
+    assert "2" in failure.missing_atoms
+
+
+@pytest.mark.parametrize(
+    ("claim_year", "parent_years"),
+    [("2007-2011", "2007 -- 11"), ("2007-2008", "2007 -- 08")],
+)
+def test_a4_abbreviated_year_range_expands(
+    cfg: AppConfig, claim_year: str, parent_years: str
+) -> None:
+    parent = make_parent(PARENT_TEXT + f" He played from {parent_years} for the band.")
+
+    result = gate_a(
+        make_claim(
+            point=f"He played from {claim_year} for the band.",
+            interpretation=ENTITY_INTERP,
+        ),
+        parent,
+        cfg,
+    )
+
+    assert result.passed is True
+
+
 def test_a4_formats_are_canonicalised_before_comparison() -> None:
     def keys(text: str) -> set[tuple[object, str]]:
         return {atom.key for atom in extract_number_atoms(text)}
