@@ -2372,9 +2372,11 @@ rejected. Dataset files:
   Boilerplate and meta text is stripped, ordinal references are resolved, and compound
   sentences are split into clauses. Each valid clause is checked as a claim
   (`point = interpretation = clause`, Gates A and B) against the normalized context; a
-  summary is predicted faithful only when every valid clause is accepted.
-  `schema_invalid` clauses are counted separately, and a record with no valid clause is
-  counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
+  When the single best quote fails, the clause is retried with the best sentence plus
+  the adjacent sentence with higher word overlap, if the pair stays within the
+  600-character quote limit. A summary is predicted faithful only when every valid
+  clause is accepted. `schema_invalid` clauses are counted separately, and a record with
+  no valid clause is counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
   against the human label. An undefined rate (zero denominator) is reported as `null`
   and blocks the run instead of becoming a fake zero.
 
