@@ -10,6 +10,7 @@ from typing import Protocol, TypeVar
 
 from pydantic import ValidationError
 
+from constants import MAX_QUOTE_CHARS
 from errors import PeiRagError
 from models import AtomicClaim, StrictModel
 
@@ -73,23 +74,54 @@ def _words(text: str) -> set[str]:
     return set(_WORD.findall(text.casefold()))
 
 
+def _sentence_scores(
+    sentences: list[str], target: str
+) -> tuple[list[float], list[float]]:
+    """Lexical overlap scores and raw token scores, exact containment first."""
+    target_words = _words(target)
+    target_norm = " ".join(target.casefold().split())
+    raw: list[float] = []
+    for sentence in sentences:
+        if target_words:
+            raw.append(len(target_words & _words(sentence)) / len(target_words))
+        else:
+            raw.append(0.0)
+    scores: list[float] = []
+    for sentence, overlap in zip(sentences, raw, strict=True):
+        sentence_norm = " ".join(sentence.casefold().split())
+        scores.append(2.0 if target_norm and target_norm in sentence_norm else overlap)
+    return scores, raw
+
+
 def best_sentence(context: str, target: str) -> str:
     """First sentence with the strongest lexical overlap; exact containment wins."""
     sentences = split_sentences(context)
     if not sentences:
         return context.strip()
-    target_words = _words(target)
-    target_norm = " ".join(target.casefold().split())
-    best_index = 0
-    best_score = -1.0
-    for index, sentence in enumerate(sentences):
-        sentence_norm = " ".join(sentence.casefold().split())
-        if target_norm and target_norm in sentence_norm:
-            score = 2.0
-        elif target_words:
-            score = len(target_words & _words(sentence)) / len(target_words)
-        else:
-            score = 0.0
-        if score > best_score:
-            best_index, best_score = index, score
+    scores, _ = _sentence_scores(sentences, target)
+    best_index = max(range(len(sentences)), key=lambda index: (scores[index], -index))
     return sentences[best_index]
+
+
+def best_sentence_window(
+    context: str, target: str, max_chars: int = MAX_QUOTE_CHARS
+) -> str | None:
+    """Best sentence plus the higher-overlap adjacent sentence, within ``max_chars``.
+
+    Returns None when there is no adjacent sentence or the pair is too long.
+    Ties pick the earlier adjacent sentence.
+    """
+    sentences = split_sentences(context)
+    if len(sentences) < 2:
+        return None
+    scores, raw = _sentence_scores(sentences, target)
+    best_index = max(range(len(sentences)), key=lambda index: (scores[index], -index))
+    neighbours = [
+        index
+        for index in (best_index - 1, best_index + 1)
+        if 0 <= index < len(sentences)
+    ]
+    adjacent = max(neighbours, key=lambda index: (raw[index], -index))
+    first, second = sorted((best_index, adjacent))
+    window = f"{sentences[first]} {sentences[second]}"
+    return window if len(window) <= max_chars else None

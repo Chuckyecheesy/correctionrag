@@ -12,7 +12,13 @@ from pydantic import Field
 
 from benchmarks.claims import claim_for, parent_for_context
 from benchmarks.metrics import cohen_kappa, ratio
-from benchmarks.records import Verifier, best_sentence, load_jsonl, split_sentences
+from benchmarks.records import (
+    Verifier,
+    best_sentence,
+    best_sentence_window,
+    load_jsonl,
+    split_sentences,
+)
 from models import StrictModel
 
 
@@ -256,6 +262,13 @@ def evaluate_faithbench(
                 continue
             valid += 1
             if verify(claim, context):
+                accepted += 1
+                continue
+            window = best_sentence_window(context, clause)
+            if window is None:
+                continue
+            window_claim = claim_for(clause, window, parent.parent_id)
+            if window_claim is not None and verify(window_claim, context):
                 accepted += 1
         if valid == 0:
             continue

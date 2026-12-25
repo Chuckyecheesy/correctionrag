@@ -14,6 +14,7 @@ from benchmarks.metrics import cohen_kappa, percentile, ratio, span_f1
 from benchmarks.records import (
     Verifier,
     best_sentence,
+    best_sentence_window,
     load_jsonl,
     sample_records,
     split_sentences,
@@ -72,6 +73,61 @@ def test_best_sentence_prefers_exact_match_then_earliest_overlap() -> None:
     )
     assert best_sentence("", "anything") == ""
     assert split_sentences("One. Two!  Three? ") == ["One.", "Two!", "Three?"]
+
+
+def test_best_sentence_window_adds_the_higher_overlap_neighbour() -> None:
+    context = (
+        "Other topic sentence here. Alpha beta gamma delta epsilon. "
+        "Alpha apple river stone."
+    )
+    target = "Alpha beta gamma delta epsilon"
+    assert best_sentence(context, target) == "Alpha beta gamma delta epsilon."
+    assert best_sentence_window(context, target) == (
+        "Alpha beta gamma delta epsilon. Alpha apple river stone."
+    )
+    only_prev = "Alpha apple river stone. Alpha beta gamma delta epsilon."
+    assert best_sentence_window(only_prev, target) == only_prev
+    assert best_sentence_window("One sentence only.", target) is None
+    long_context = (
+        f"{'word ' * 110}Alpha beta gamma delta epsilon. {'Alpha ' + 'word ' * 30}."
+    )
+    assert best_sentence_window(long_context, target) is None
+
+
+def test_faithbench_window_retry_runs_only_after_single_quote_fails() -> None:
+    record = faithbench.FaithBenchRecord(
+        id="window",
+        context=(
+            "Other facts are here in prose. Alpha beta gamma delta epsilon. "
+            "Alpha apple river stone."
+        ),
+        summary="Alpha beta gamma delta epsilon.",
+        label="faithful",
+    )
+    quotes: list[str] = []
+
+    def reject_single(claim: AtomicClaim, context: str) -> bool:
+        del context
+        quotes.append(claim.quote)
+        return claim.quote.startswith("Alpha beta gamma delta epsilon. Alpha")
+
+    metrics = faithbench.evaluate_faithbench([record], reject_single)
+    assert quotes == [
+        "Alpha beta gamma delta epsilon.",
+        "Alpha beta gamma delta epsilon. Alpha apple river stone.",
+    ]
+    assert metrics.predicted_faithful == 1
+
+    accepted: list[str] = []
+
+    def accept_single(claim: AtomicClaim, context: str) -> bool:
+        del context
+        accepted.append(claim.quote)
+        return True
+
+    again = faithbench.evaluate_faithbench([record], accept_single)
+    assert accepted == ["Alpha beta gamma delta epsilon."]
+    assert again.predicted_faithful == 1
 
 
 def test_claim_mapping_uses_the_span_as_interpretation_not_filler() -> None:
