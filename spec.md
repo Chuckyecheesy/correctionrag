@@ -2325,8 +2325,12 @@ concise summary...`) and meta commentary, including self-correction notes, numbe
 bulleted list lead-ins, and pure meta sentences such as statements that no passage exists
 or that text was added to the prompt, drops overview sentences that only count
 entities, resolves ordinal openings (`The first`, `The second`, `The other`) against the
-last subject or quoted title, and splits compound sentences at semicolons and clause
-conjunctions. FaithBench's tokenized source spacing around punctuation, brackets,
+last subject or quoted title, splits compound sentences at semicolons and clause
+conjunctions, and drops fragments that cannot stand as claims: lowercase clauses of 12
+or more characters that start with a conjunction or a verb without a subject, or have
+no finite verb, plus compound-split clauses of 30 characters or fewer with no finite
+verb.
+FaithBench's tokenized source spacing around punctuation, brackets,
 quotes and currency symbols is normalized before quote matching, so quote and parent
 text stay verbatim and readable. A summary is predicted faithful only when every valid
 clause is accepted; one rejected valid clause predicts unfaithful. Schema-invalid

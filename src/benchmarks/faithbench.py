@@ -93,6 +93,57 @@ _TOPIC = re.compile(r"^([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\s+is\s+")
 _NOT_TOPICS = frozenset(
     {"the", "a", "an", "this", "that", "it", "they", "he", "she", "there"}
 )
+# Finite-verb heuristic for fragment detection. Excluded -ed words are
+# adjectives and participles that do not make a clause a claim.
+_CLAUSE_VERB = re.compile(
+    r"\b(?:am|is|are|was|were|be|been|being|have|has|had|do|does|did|"
+    r"will|would|shall|should|can|could|may|might|must|ought|need|needs|dare|"
+    r"made|took|held|won|led|lost|kept|left|felt|sent|spent|built|bought|"
+    r"brought|caught|taught|thought|found|told|sold|heard|said|paid|met|set|"
+    r"put|cut|hit|let|ran|came|went|gave|saw|knew|grew|drew|began|became|"
+    r"broke|chose|drove|ate|fell|flew|forgot|got|hid|lay|rode|rang|sang|sank|"
+    r"shook|shot|slept|spoke|stood|stole|struck|swam|threw|understood|woke|"
+    r"wore|rose|died|sat|read|shut|hurt|fought|fed|meant|lent|dealt|dreamt|"
+    r"come|comes|include|includes|plan|plans|reflect|reflects|boast|boasts|"
+    r"feature|features|cycle|cycles|continue|continues|host|hosts|monitor|"
+    r"monitors|influence|influences|hack|hacks|play|plays|serve|serves|hold|"
+    r"holds|contain|contains|provide|provides|offer|offers|show|shows|cover|"
+    r"covers|reach|reaches|represent|represents|use|uses|describe|describes|"
+    r"identify|identifies|rank|ranks|remain|remains|gain|gains|report|reports|"
+    r"confirm|confirms|locate|locates|kill|kills|destroy|destroys)\b|"
+    r"(?<!-)\b(?!(?:hundred|sacred|naked|wicked|beloved|blessed|crooked|"
+    r"ragged|rugged|jagged|aged|learned|related|talented|gifted|detailed|"
+    r"united|named|called|based|located)\b)[a-z]{3,}ed\b",
+    re.IGNORECASE,
+)
+_FRAGMENT_CONJUNCTION = re.compile(r"^(?:and|but|or|nor|so|yet)\b", re.IGNORECASE)
+_LOWERCASE_MIN_LENGTH = 12
+_SHORT_SPLIT_MAX_LENGTH = 30
+
+
+def _is_fragment(clause: str, compound_split: bool) -> bool:
+    """Return True when a clause is a leftover fragment, not a claim.
+
+    Lowercase clauses are checked only at 12 characters or more, so short
+    sentences such as "tiny." still reach schema validation. Short clauses
+    are dropped only when a compound split leaves them without a finite verb.
+    """
+    starts_with_verb = _CLAUSE_VERB.match(clause) is not None
+    has_verb = _CLAUSE_VERB.search(clause) is not None
+    starts_fragment = (
+        _FRAGMENT_CONJUNCTION.match(clause) is not None
+        or starts_with_verb
+        or not has_verb
+    )
+    if (
+        clause[0].islower()
+        and len(clause) >= _LOWERCASE_MIN_LENGTH
+        and starts_fragment
+    ):
+        return True
+    return (
+        compound_split and len(clause) <= _SHORT_SPLIT_MAX_LENGTH and not has_verb
+    )
 
 
 def normalize_context(text: str) -> str:
@@ -126,7 +177,11 @@ def summary_clauses(summary: str) -> list[str]:
     """Turn a FaithBench summary into standalone clauses for scoring.
 
     Removes summary boilerplate and meta commentary, resolves ordinal openings
-    against the last subject or quoted title, and splits compound sentences.
+    against the last subject or quoted title, splits compound sentences, and drops
+    fragments that cannot stand as claims: lowercase clauses of 12 or more
+    characters that start with a conjunction or a verb without a subject, or have
+    no finite verb, plus compound-split clauses of 30 characters or fewer with no
+    finite verb.
     """
     text = _OPENERS.sub("", summary.strip())
     clauses: list[str] = []
@@ -145,12 +200,15 @@ def summary_clauses(summary: str) -> list[str]:
             if title:
                 topic = title.group(1).strip()
             continue
-        for clause in _COMPOUND.split(sentence):
+        parts = _COMPOUND.split(sentence)
+        for clause in parts:
             cleaned = clause.strip(" ,;-")
             if not cleaned:
                 continue
             if topic and _ORDINAL.match(cleaned):
                 cleaned = _ORDINAL.sub(f"{topic} is ", cleaned, count=1)
+            if _is_fragment(cleaned, compound_split=len(parts) > 1):
+                continue
             clauses.append(cleaned)
     return clauses
 

@@ -359,6 +359,34 @@ def test_faithbench_mapping_strips_list_leadins_not_listed_facts() -> None:
     assert faithbench.summary_clauses(kept) == [kept]
 
 
+def test_faithbench_mapping_drops_lowercase_fragments_not_claims() -> None:
+    summary = (
+        "The pilot was killed in the crash, and a marine lost his life during "
+        "the rescue. and creeping Islamization. "
+        "As of May 2020, cases were reported in China."
+    )
+    assert faithbench.summary_clauses(summary) == [
+        "The pilot was killed in the crash",
+        "a marine lost his life during the rescue.",
+        "As of May 2020, cases were reported in China.",
+    ]
+    assert faithbench.summary_clauses("was relocated to a remote area.") == []
+    assert faithbench.summary_clauses("the risk of failing to appear.") == []
+
+
+def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
+    summary = (
+        "Francis I formed a long alliance with the Sultan, and Holy Roman "
+        "Emperor. The road was closed, and diversions were set up via the "
+        "A897 road."
+    )
+    assert faithbench.summary_clauses(summary) == [
+        "Francis I formed a long alliance with the Sultan",
+        "The road was closed",
+        "diversions were set up via the A897 road.",
+    ]
+
+
 def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
     summary = (
         "Here is a concise summary of the passage:\n\n"
