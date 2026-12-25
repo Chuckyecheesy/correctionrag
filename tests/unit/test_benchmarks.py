@@ -387,6 +387,21 @@ def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
     ]
 
 
+def test_faithbench_mapping_drops_abbreviation_and_label_fragments() -> None:
+    assert faithbench.summary_clauses("Tolkien and C.S.") == []
+    assert (
+        faithbench.summary_clauses(
+            "Francis I (1494-1547): King of France from the House of Valois, "
+            "known for wars against Charles V."
+        )
+        == []
+    )
+    kept = "The fighter was Chris Eubank Sr."
+    assert faithbench.summary_clauses(kept) == [kept]
+    kept_label = "The report includes: two names and three places."
+    assert faithbench.summary_clauses(kept_label) == [kept_label]
+
+
 def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
     summary = (
         "Here is a concise summary of the passage:\n\n"

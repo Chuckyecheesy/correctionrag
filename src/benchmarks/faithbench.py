@@ -117,6 +117,15 @@ _CLAUSE_VERB = re.compile(
     re.IGNORECASE,
 )
 _FRAGMENT_CONJUNCTION = re.compile(r"^(?:and|but|or|nor|so|yet)\b", re.IGNORECASE)
+# Trailing fragments left when sentence splitting cuts after a title or initials,
+# for example "Chris Eubank Sr." or "Tolkien and C.S.".
+_ABBREVIATION_END = re.compile(
+    r"(?:\b(?:Mr|Mrs|Ms|Dr|Jr|Sr|St|vs|etc|Inc|Ltd|Co|No|Gen|Col|Lt|Sgt|"
+    r"Capt|Prof|Rev)\.|(?:\b[A-Z]\.)+)$"
+)
+# Definition labels such as "Francis I (1494-1547): King of France ..." that have
+# no finite verb and cannot stand as claims.
+_LABEL_COLON = re.compile(r"^[^:\n]{2,60}:\s|\):\s")
 _LOWERCASE_MIN_LENGTH = 12
 _SHORT_SPLIT_MAX_LENGTH = 30
 
@@ -127,9 +136,16 @@ def _is_fragment(clause: str, compound_split: bool) -> bool:
     Lowercase clauses are checked only at 12 characters or more, so short
     sentences such as "tiny." still reach schema validation. Short clauses
     are dropped only when a compound split leaves them without a finite verb.
+    No-verb fragments that end in a title abbreviation or initials, or that
+    start a colon definition label, are always fragments.
     """
     starts_with_verb = _CLAUSE_VERB.match(clause) is not None
     has_verb = _CLAUSE_VERB.search(clause) is not None
+    if not has_verb and (
+        _ABBREVIATION_END.search(clause) is not None
+        or _LABEL_COLON.search(clause) is not None
+    ):
+        return True
     starts_fragment = (
         _FRAGMENT_CONJUNCTION.match(clause) is not None
         or starts_with_verb
@@ -180,8 +196,9 @@ def summary_clauses(summary: str) -> list[str]:
     against the last subject or quoted title, splits compound sentences, and drops
     fragments that cannot stand as claims: lowercase clauses of 12 or more
     characters that start with a conjunction or a verb without a subject, or have
-    no finite verb, plus compound-split clauses of 30 characters or fewer with no
-    finite verb.
+    no finite verb, compound-split clauses of 30 characters or fewer with no
+    finite verb, and no-verb fragments that end in a title abbreviation or
+    initials or start a colon definition label.
     """
     text = _OPENERS.sub("", summary.strip())
     clauses: list[str] = []
