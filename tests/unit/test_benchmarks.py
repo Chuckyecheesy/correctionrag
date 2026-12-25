@@ -400,6 +400,9 @@ def test_faithbench_mapping_drops_abbreviation_and_label_fragments() -> None:
     assert faithbench.summary_clauses(kept) == [kept]
     kept_label = "The report includes: two names and three places."
     assert faithbench.summary_clauses(kept_label) == [kept_label]
+    assert faithbench.summary_clauses("As of May 2017, Chris Eubank Jr.") == []
+    modal = "The plan may change next year."
+    assert faithbench.summary_clauses(modal) == [modal]
 
 
 def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
