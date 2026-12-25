@@ -2328,8 +2328,9 @@ entities, resolves ordinal openings (`The first`, `The second`, `The other`) aga
 last subject or quoted title, splits compound sentences at semicolons and clause
 conjunctions, and drops fragments that cannot stand as claims: lowercase clauses of 12
 or more characters that start with a conjunction or a verb without a subject, or have
-no finite verb, plus compound-split clauses of 30 characters or fewer with no finite
-verb.
+no finite verb, compound-split clauses of 30 characters or fewer with no finite
+verb, and no-verb fragments that end in a title abbreviation or initials or start a colon
+definition label.
 FaithBench's tokenized source spacing around punctuation, brackets,
 quotes and currency symbols is normalized before quote matching, so quote and parent
 text stay verbatim and readable. A summary is predicted faithful only when every valid
