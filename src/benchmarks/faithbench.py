@@ -94,10 +94,11 @@ _NOT_TOPICS = frozenset(
     {"the", "a", "an", "this", "that", "it", "they", "he", "she", "there"}
 )
 # Finite-verb heuristic for fragment detection. Excluded -ed words are
-# adjectives and participles that do not make a clause a claim.
+# adjectives and participles that do not make a clause a claim. The modal
+# "may" is lowercase-only, so the month name "May" does not count as a verb.
 _CLAUSE_VERB = re.compile(
     r"\b(?:am|is|are|was|were|be|been|being|have|has|had|do|does|did|"
-    r"will|would|shall|should|can|could|may|might|must|ought|need|needs|dare|"
+    r"will|would|shall|should|can|could|(?-i:may)|might|must|ought|need|needs|dare|"
     r"made|took|held|won|led|lost|kept|left|felt|sent|spent|built|bought|"
     r"brought|caught|taught|thought|found|told|sold|heard|said|paid|met|set|"
     r"put|cut|hit|let|ran|came|went|gave|saw|knew|grew|drew|began|became|"
