@@ -58,7 +58,7 @@ NUMBER_RE = re.compile(
     re.IGNORECASE,
 )
 YEAR_RE = re.compile(r"(?<![\w.])(?:1[89]\d{2}|2[01]\d{2})(?![\w.])")
-ENTITY_TOKEN_RE = re.compile(r"[A-Z][A-Za-z0-9]*(?:[.'-][A-Za-z0-9]+)*")
+ENTITY_TOKEN_RE = re.compile(r"(?<!\w)[A-Z][A-Za-z0-9]*(?:[.'-][A-Za-z0-9]+)*")
 CONNECTORS: frozenset[str] = frozenset(
     {"of", "the", "and", "for", "de", "van", "von", "&"}
 )
@@ -98,6 +98,10 @@ COMMON_SENTENCE_WORDS: frozenset[str] = frozenset(
         "we", "what", "when", "where", "whereas", "whether", "which", "while", "who",
         "whole", "whom", "whose", "why", "widely", "with", "within", "without", "yet",
         "you", "your",
+        # Common sentence-initial words that FaithBench-style summaries capitalise.
+        "accompanied", "brief", "eighty", "extends", "full", "initially", "key",
+        "let", "mile", "notable", "prior", "provides", "rare", "separately",
+        "summary", "tributes",
     }
 )
 
