@@ -2342,17 +2342,20 @@ Ordinal openings (`The first`, `The second`, `The other`, optionally with `film`
 `movie` or `one`) are resolved against the last subject or quoted title, including
 appositive and titled ordinal forms, without rewriting non-ordinal subjects. Compound
 sentences are split at semicolons and at a conjunction only when both sides are full
-clauses, so list tails such as "and books" stay attached. Clauses longer than the
+clauses, checking each candidate before the next conjunction, so list tails such as
+"and books" stay attached. Clauses longer than the
 320-character interpretation limit are split at bullet lines and safe punctuation or
 word boundaries into schema-valid pieces. Fragments that cannot stand as claims are
 dropped: lowercase clauses of 12 or more characters that start with a conjunction or a
 verb without a subject, or have no finite verb, compound-split clauses of 30 characters
 or fewer with no finite verb, piece continuations that are fragments after a long-clause
 split, and no-verb fragments that end in a title abbreviation or initials or start a colon
-definition label. Sentence splitting keeps initials and titles ("J.R.R.", "Mr.") with
-their sentence and keeps closing quotes with the sentence they end. FaithBench's tokenized source spacing around punctuation, brackets,
+definition label. Sentence splitting keeps initials and prefix titles ("J.R.R.", "Mr.") with
+their sentence, allows terminal abbreviations such as "Sr." and "Inc." before a sentence
+starter to end a sentence, and keeps closing quotes with the sentence they end. FaithBench's tokenized source spacing around punctuation, brackets,
 quotes and currency symbols is normalized before quote matching, and a missing space
-after sentence punctuation before a capital letter is restored, so quote and parent
+after sentence punctuation before a capital letter is restored without splitting dotted
+initials, so quote and parent
 text stay verbatim and readable. A summary is predicted faithful only when every valid
 clause is accepted; one rejected valid clause predicts unfaithful. Schema-invalid
 clauses are reported separately and excluded from the rule; a record with no valid

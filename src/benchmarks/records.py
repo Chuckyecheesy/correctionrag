@@ -24,6 +24,9 @@ _ABBREVIATIONS = frozenset(
         "co", "no", "gen", "col", "lt", "sgt", "capt", "prof", "rev",
     }
 )
+_PREFIX_ABBREVIATIONS = frozenset(
+    {"mr", "mrs", "ms", "dr", "st", "no", "gen", "col", "lt", "sgt", "capt", "prof", "rev"}
+)
 # Common words that begin a new sentence, so initials before them still split.
 _SENTENCE_STARTERS = frozenset(
     {
@@ -86,10 +89,12 @@ def sample_records(records: Sequence[T], limit: int | None, seed: int) -> list[T
 def _initial_continuation(prefix: str, next_word: str) -> bool:
     """True when a dotted token before a period is an abbreviation, not a sentence end."""
     token = prefix.rsplit(None, 1)[-1][:-1]
-    if token.casefold() in _ABBREVIATIONS:
+    if token.casefold() in _PREFIX_ABBREVIATIONS:
         return True
     if next_word.casefold() in _SENTENCE_STARTERS:
         return False
+    if token.casefold() in _ABBREVIATIONS:
+        return True
     return re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", token) is not None
 
 

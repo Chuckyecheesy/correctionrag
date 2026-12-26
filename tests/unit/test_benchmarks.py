@@ -26,6 +26,7 @@ from config import load_preset
 from errors import PeiRagError
 from models import AtomicClaim, GateBResult
 from verification import nli_gate
+from verification.deterministic import gate_a
 
 
 def test_public_api_exposes_callers_without_internal_imports() -> None:
@@ -79,6 +80,25 @@ def test_best_sentence_prefers_exact_match_then_earliest_overlap() -> None:
         "Hardy studied with J.R.R. Tolkien.",
         "Next one!",
         "Mr. Smith left.",
+    ]
+
+
+def test_sentence_boundaries_after_terminal_abbreviations() -> None:
+    assert split_sentences(
+        "Dr. Smith met Chris Eubank Sr. The gallery belongs to Acme Inc. "
+        "It opened in London."
+    ) == [
+        "Dr. Smith met Chris Eubank Sr.",
+        "The gallery belongs to Acme Inc.",
+        "It opened in London.",
+    ]
+    assert split_sentences("Chris Eubank Sr. met Dr. Smith.") == [
+        "Chris Eubank Sr. met Dr. Smith."
+    ]
+    summary = "The fighter was Chris Eubank Sr. The passage describes two different films."
+    assert faithbench.summary_clauses(summary) == [
+        "The fighter was Chris Eubank Sr.",
+        "two different films.",
     ]
 
 
@@ -470,6 +490,38 @@ def test_faithbench_mapping_keeps_list_tails_and_splits_full_clauses() -> None:
     ]
 
 
+def test_faithbench_compounds_split_only_independent_clauses() -> None:
+    summary = (
+        "Alice was born in London and Bob was born in Paris "
+        "and Carol was born in Rome."
+    )
+    assert faithbench.summary_clauses(summary) == [
+        "Alice was born in London",
+        "Bob was born in Paris",
+        "Carol was born in Rome.",
+    ]
+    listed = (
+        "The collection includes paintings, silverware, and books, "
+        "but the gallery was renovated."
+    )
+    assert faithbench.summary_clauses(listed) == [
+        "The collection includes paintings, silverware, and books",
+        "the gallery was renovated.",
+    ]
+    record = faithbench.FaithBenchRecord(
+        id="independent-clauses",
+        context="Alice was born in London. Bob was born in Paris. Carol was born in Rome.",
+        summary=summary,
+        label="faithful",
+    )
+    cfg = load_preset("lite")
+    metrics = faithbench.evaluate_faithbench(
+        [record], lambda claim, context: gate_a(claim, parent_for_context(context), cfg).passed
+    )
+    assert metrics.sentences == 3
+    assert metrics.predicted_faithful == 1
+
+
 def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
     summary = (
         "Francis I formed a long alliance with the Sultan, and Holy Roman "
@@ -589,6 +641,25 @@ def test_faithbench_mapping_normalizes_tokenized_context() -> None:
     assert faithbench.normalize_context(
         "The title in 2015.Defeat for the Blues at 99.5 percent."
     ) == "The title in 2015. Defeat for the Blues at 99.5 percent."
+
+
+def test_faithbench_mapping_preserves_dotted_names_for_gate_a() -> None:
+    context = "J.R.R. Tolkien wrote The Hobbit.Mr. Smith read it."
+    assert faithbench.normalize_context(context) == (
+        "J.R.R. Tolkien wrote The Hobbit. Mr. Smith read it."
+    )
+    record = faithbench.FaithBenchRecord(
+        id="initials",
+        context=context,
+        summary="J.R.R. Tolkien wrote The Hobbit.",
+        label="faithful",
+    )
+    cfg = load_preset("lite")
+    metrics = faithbench.evaluate_faithbench(
+        [record], lambda claim, text: gate_a(claim, parent_for_context(text), cfg).passed
+    )
+    assert metrics.classified == 1
+    assert metrics.predicted_faithful == 1
 
 
 def test_faithbench_schema_invalid_sentences_and_unclassified_records() -> None:

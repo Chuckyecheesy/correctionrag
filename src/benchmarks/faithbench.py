@@ -77,12 +77,7 @@ _LIST_LEADIN = re.compile(
     r":\s*\n\s*(?:\(?\d+[.)]|[-*•])\s*$", re.IGNORECASE
 )
 _LIST_MARKER = re.compile(r"^\(?\d+[.)]$")
-_COMPOUND = re.compile(
-    r",\s+(?:and|but)\s+|"
-    r"\s+(?:and|but)\s+(?=(?:the|a|an|this|that|these|those|it|they|he|she|"
-    r"there|police|his|her|its|their)\b)",
-    re.IGNORECASE,
-)
+_COMPOUND = re.compile(r",?\s+(?:and|but)\s+", re.IGNORECASE)
 # Tails that continue a noun phrase instead of starting a new clause.
 _NON_SUBJECT_TAIL = re.compile(
     r"^(?:more|most|also|then|now|later|recently|including|such|especially|"
@@ -181,7 +176,7 @@ def normalize_context(text: str) -> str:
     text = re.sub(r"([(\[])\s+", r"\1", text)
     text = re.sub(r"\s+([.,;:!?%\])])", r"\1", text)
     text = re.sub(r"([$€£])\s+", r"\1", text)
-    return re.sub(r"(?<=[.!?])(?=[A-Z])", " ", text)
+    return re.sub(r"(?<=[.!?])(?=[A-Z])(?![A-Z]\.)", " ", text)
 
 
 def _starts_clause(text: str) -> bool:
@@ -203,8 +198,10 @@ def _split_compound(sentence: str) -> list[str]:
     clauses: list[str] = []
     for part in sentence.split(";"):
         start = 0
-        for match in _COMPOUND.finditer(part):
-            tail = part[match.end():]
+        matches = list(_COMPOUND.finditer(part))
+        for index, match in enumerate(matches):
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(part)
+            tail = part[match.end():end]
             if _CLAUSE_VERB.search(part[start:match.start()]) is None:
                 continue
             if not _starts_clause(tail):
