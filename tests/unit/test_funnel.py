@@ -15,7 +15,7 @@ import timing
 from config import AppConfig, load_preset
 from models import AtomicClaim, CriticVerdict, ParentChunk, VerificationOutcome
 from verification import critic_agent, nli_gate
-from verification.funnel import run_funnel
+from verification.funnel import dropped_modalities, run_funnel
 from verification.nli_gate import NliOutput
 
 P1 = "p_000000000001"
@@ -176,6 +176,40 @@ def test_b_failure_never_reaches_the_critic(
     assert outcome.packets[0].evidence_missing is False
     assert critic.calls == []
     assert outcome.locked == []
+
+
+def test_b_packet_names_the_modality_dropped_from_the_point(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shipping = (
+        "Orders placed before 2 p.m. local time usually leave the warehouse the same day."
+    )
+    claim = make_claim(
+        "c01",
+        shipping,
+        "Orders placed before 2 p.m. local time leave the warehouse the same day.",
+    )
+    parent = make_parent().model_copy(update={"text": shipping})
+    critic = FakeCritic([])
+    install_fakes(monkeypatch, FakeNli([NliOutput(0.72, 0.28, 0.001)]), critic)
+
+    outcome = run_funnel([claim], {P1: parent}, QUESTION, cfg)
+
+    (packet,) = outcome.packets
+    assert packet.origin == "B"
+    assert packet.code == "NLI_NOT_ENTAILED"
+    assert 'quote modality dropped from point: "usually"' in packet.detail
+    assert '"usually"' in packet.repair_hint
+    assert critic.calls == []
+
+
+def test_dropped_modalities_ignores_terms_kept_in_the_point() -> None:
+    quote = "Orders usually leave the same day."
+    assert dropped_modalities(quote, quote) == []
+    assert dropped_modalities(quote, "Orders leave the same day.") == ["usually"]
+    assert dropped_modalities(
+        "Results may in some cases differ.", "Results differ."
+    ) == ["may", "in some cases"]
 
 
 class FakeClock:

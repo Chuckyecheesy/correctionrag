@@ -237,6 +237,51 @@ def test_c7_copied_evidence_wrapper_is_rejected(
     assert [packet.code for packet in packets] == ["UNSUPPORTED_INTERPRETATION"]
 
 
+def test_c7_trailing_attribution_phrase_is_rejected_without_a_critic_call(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim(
+        "The 2 p.m. local time threshold ensures orders are processed and shipped "
+        "the same day, as the evidence states."
+    )
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a trailing attribution")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    verdict = verdicts["c01"]
+    assert verdict.status == "FAIL"
+    assert verdict.flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    (packet,) = packets
+    assert packet.code == "UNSUPPORTED_INTERPRETATION"
+    assert 'contains attribution "as the evidence states"' in packet.detail
+    assert "as the evidence states" in packet.repair_hint
+
+
+def test_c7_as_stated_in_the_evidence_suffix_is_rejected(
+    cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim = make_interpretation_claim(
+        "The 2021 gain was broad rather than confined to one market, "
+        "as stated in the evidence."
+    )
+
+    def never(**_kwargs: Any) -> CriticVerdict:
+        raise AssertionError("critic must not be called for a trailing attribution")
+
+    monkeypatch.setattr(critic_agent, "structured_call", never)
+    verdicts, packets = audit(
+        [claim], QUESTION, {P1: make_parent()}, {"c01": make_gate_a()}, cfg
+    )
+
+    assert verdicts["c01"].flaw_category is FlawCategory.UNSUPPORTED_INTERPRETATION
+    assert [packet.code for packet in packets] == ["UNSUPPORTED_INTERPRETATION"]
+
+
 def test_c7_interpretation_with_no_content_beyond_the_point_is_a_restatement(
     cfg: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

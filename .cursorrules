@@ -171,12 +171,15 @@ Rules for tests:
 - Prompts live in `src/prompts/*.md` and are rendered with `string.Template.substitute`.
   `str.format` is forbidden: prompt bodies contain literal JSON braces. `$var` only.
 - Keep the closed-world law, the verbatim-quote law, the number law and the atomicity law
-  in the drafter prompt. Removing one of them changes the product, not the wording.
+  in the drafter prompt. The atomicity law requires `point` to keep the quote's modality
+  words ("usually", "may", "likely"): a stronger point can fail Gate B entailment.
+  Removing one of them changes the product, not the wording.
 - The critic prompt must keep "default verdict is FAIL", the full flaw-category list,
-  and the requirement that `PASS` carries `NONE`. `UNSUPPORTED_INTERPRETATION` includes an
+  and the requirement that `PASS` carries `NONE`.   `UNSUPPORTED_INTERPRETATION` includes an
   interpretation that repeats the point instead of building on it (the "so what"); Gate C
-  rejects an attribution opener ("The report states ...") or a copied point
-  deterministically before any critic call.
+  rejects an attribution opener ("The report states ..."), a trailing attribution ("as the
+  evidence states"), or a copied point deterministically before any critic call. A Gate B
+  packet names any `MODALITY_TERMS` the point dropped from the quote.
 - Evidence is always fenced `<<<EVIDENCE ...>>>`/`<<<END ...>>>` and declared to be data.
   Any new prompt that embeds corpus text must do the same.
 - Failure triage is retrieval-first (spec §12.5). When Evidence (Gate A or B) fails while
