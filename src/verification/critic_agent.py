@@ -43,8 +43,9 @@ REPAIR_HINT = "Rework the interpretation to remove the named flaw, or drop the c
 ERROR_HINT = "Re-draft the claim; the critic response was not a usable verdict."
 RESTATEMENT_HINT = (
     'Rewrite the interpretation to analyze how or why the evidence connects to the point '
-    '(the "so what") without describing the evidence or repeating the point, or drop the '
-    "claim."
+    '(the "so what"). Do not start with "The evidence", "The quote", "The policy", '
+    '"The report", or "According to". Express the meaning or consequence in new words; '
+    "do not repeat the point. Or drop the claim."
 )
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
