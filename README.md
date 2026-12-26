@@ -39,10 +39,10 @@ and resume-ready bullets are in [`RESULTS.md`](RESULTS.md).
 
 | Check | Measured result |
 |---|---|
-| Non-model test suite | 386 passed |
+| Non-model test suite | 385 passed |
 | Coverage gate (`verification/` + `graph/`) | 96.80% |
 | Gate A p99, 4 claims | 9.18 ms (target ≤ 5 ms: missed; hard fail > 20 ms: not crossed) |
-| FaithBench, 750 records, `lite`, seed 42 | κ 0.2276, agreement 0.7046 (target ≥ 0.60: missed; hard fail < 0.40) |
+| FaithBench, 750 records, `lite`, seed 42 | κ 0.2372, agreement 0.7064 (target ≥ 0.60: missed; hard fail < 0.40) |
 | Non-editable install | works; enforced by the CI job `package install (non-editable)` |
 
 ---

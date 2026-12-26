@@ -83,12 +83,15 @@ _META = re.compile(
     re.IGNORECASE,
 )
 _COMPOUND = re.compile(
-    r";\s*|"
     r",\s+(?:and|but)\s+|"
     r"\s+(?:and|but)\s+(?=(?:the|a|an|this|that|these|those|it|they|he|she|"
-    r"there|police|his|her|its|their)\b)|"
-    r"\s+(?:and|but)\s+(?=[^,;]{1,50}?\b"
-    r"(?:is|are|was|were|has|have|had|can|will|would|does|do|did)\b)",
+    r"there|police|his|her|its|their)\b)",
+    re.IGNORECASE,
+)
+# Tails that continue a noun phrase instead of starting a new clause.
+_NON_SUBJECT_TAIL = re.compile(
+    r"^(?:more|most|also|then|now|later|recently|including|such|especially|"
+    r"particularly|mainly|mostly|largely)\b",
     re.IGNORECASE,
 )
 _ORDINAL = re.compile(
@@ -120,7 +123,8 @@ _CLAUSE_VERB = re.compile(
     r"confirm|confirms|locate|locates|kill|kills|destroy|destroys)\b|"
     r"(?<!-)\b(?!(?:hundred|sacred|naked|wicked|beloved|blessed|crooked|"
     r"ragged|rugged|jagged|aged|learned|related|talented|gifted|detailed|"
-    r"united|named|called|based|located)\b)[a-z]{3,}ed\b",
+    r"united|named|called|based|located|unspecified|unnamed|unidentified|"
+    r"unrelated|unprecedented|widespread|so-called)\b)[a-z]{3,}ed\b",
     re.IGNORECASE,
 )
 _FRAGMENT_CONJUNCTION = re.compile(r"^(?:and|but|or|nor|so|yet)\b", re.IGNORECASE)
@@ -177,7 +181,42 @@ def normalize_context(text: str) -> str:
     text = re.sub(r'"\s*([^"]*?)\s*"', r'"\1"', text)
     text = re.sub(r"([(\[])\s+", r"\1", text)
     text = re.sub(r"\s+([.,;:!?%\])])", r"\1", text)
-    return re.sub(r"([$€£])\s+", r"\1", text)
+    text = re.sub(r"([$€£])\s+", r"\1", text)
+    return re.sub(r"(?<=[.!?])(?=[A-Z])", " ", text)
+
+
+def _starts_clause(text: str) -> bool:
+    """True when a split tail can stand as its own clause."""
+    return (
+        _CLAUSE_VERB.search(text) is not None
+        and _CLAUSE_VERB.match(text) is None
+        and _FRAGMENT_CONJUNCTION.match(text) is None
+        and _NON_SUBJECT_TAIL.match(text) is None
+    )
+
+
+def _split_compound(sentence: str) -> list[str]:
+    """Split at conjunctions only when both sides are full clauses.
+
+    List tails such as "and books" or "and Marvin Hagler" have no finite verb,
+    so they stay attached to the clause that owns them.
+    """
+    clauses: list[str] = []
+    for part in sentence.split(";"):
+        start = 0
+        for match in _COMPOUND.finditer(part):
+            tail = part[match.end():]
+            if _CLAUSE_VERB.search(part[start:match.start()]) is None:
+                continue
+            if not _starts_clause(tail):
+                continue
+            clauses.append(part[start:match.start()].strip(" ,;-"))
+            start = match.end()
+        tail = part[start:].strip(" ,;-")
+        if tail:
+            clauses.append(tail)
+    return [clause for clause in clauses if clause]
+
 
 
 def _clean_sentence(sentence: str) -> str:
@@ -224,7 +263,7 @@ def summary_clauses(summary: str) -> list[str]:
             if title:
                 topic = title.group(1).strip()
             continue
-        parts = _COMPOUND.split(sentence)
+        parts = _split_compound(sentence)
         for clause in parts:
             cleaned = clause.strip(" ,;-")
             if not cleaned:

@@ -73,6 +73,13 @@ def test_best_sentence_prefers_exact_match_then_earliest_overlap() -> None:
     )
     assert best_sentence("", "anything") == ""
     assert split_sentences("One. Two!  Three? ") == ["One.", "Two!", "Three?"]
+    assert split_sentences(
+        "Hardy studied with J.R.R. Tolkien. Next one! Mr. Smith left."
+    ) == [
+        "Hardy studied with J.R.R. Tolkien.",
+        "Next one!",
+        "Mr. Smith left.",
+    ]
 
 
 def test_best_sentence_window_adds_the_higher_overlap_neighbour() -> None:
@@ -92,6 +99,12 @@ def test_best_sentence_window_adds_the_higher_overlap_neighbour() -> None:
         f"{'word ' * 110}Alpha beta gamma delta epsilon. {'Alpha ' + 'word ' * 30}."
     )
     assert best_sentence_window(long_context, target) is None
+    spread = (
+        "Start none. Alpha beta. Gamma delta. Epsilon zeta. Tail none."
+    )
+    assert best_sentence_window(spread, "Alpha beta gamma delta") == (
+        "Alpha beta. Gamma delta."
+    )
 
 
 def test_faithbench_window_retry_runs_only_after_single_quote_fails() -> None:
@@ -430,6 +443,22 @@ def test_faithbench_mapping_drops_lowercase_fragments_not_claims() -> None:
     assert faithbench.summary_clauses("the risk of failing to appear.") == []
 
 
+def test_faithbench_mapping_keeps_list_tails_and_splits_full_clauses() -> None:
+    listed = (
+        "The collection includes paintings, silverware, and books dating back "
+        "to the 17th century."
+    )
+    assert faithbench.summary_clauses(listed) == [listed]
+    joined = (
+        "The pilot was killed in the crash, and a marine lost his life during "
+        "the rescue."
+    )
+    assert faithbench.summary_clauses(joined) == [
+        "The pilot was killed in the crash",
+        "a marine lost his life during the rescue.",
+    ]
+
+
 def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
     summary = (
         "Francis I formed a long alliance with the Sultan, and Holy Roman "
@@ -437,7 +466,7 @@ def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
         "A897 road."
     )
     assert faithbench.summary_clauses(summary) == [
-        "Francis I formed a long alliance with the Sultan",
+        "Francis I formed a long alliance with the Sultan, and Holy Roman Emperor.",
         "The road was closed",
         "diversions were set up via the A897 road.",
     ]
@@ -512,6 +541,9 @@ def test_faithbench_mapping_normalizes_tokenized_context() -> None:
     assert faithbench.normalize_context(text) == (
         '"Hourglass" (Valour) grossed $181,674,817.'
     )
+    assert faithbench.normalize_context(
+        "The title in 2015.Defeat for the Blues at 99.5 percent."
+    ) == "The title in 2015. Defeat for the Blues at 99.5 percent."
 
 
 def test_faithbench_schema_invalid_sentences_and_unclassified_records() -> None:

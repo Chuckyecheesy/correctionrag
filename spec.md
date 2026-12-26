@@ -2333,14 +2333,16 @@ concise summary...`) and meta commentary, including self-correction notes, numbe
 bulleted list lead-ins, and pure meta sentences such as statements that no passage exists
 or that text was added to the prompt, drops overview sentences that only count
 entities, resolves ordinal openings (`The first`, `The second`, `The other`) against the
-last subject or quoted title, splits compound sentences at semicolons and clause
-conjunctions, and drops fragments that cannot stand as claims: lowercase clauses of 12
+last subject or quoted title, splits compound sentences at semicolons and at a
+conjunction only when both sides are full clauses, so list tails such as "and books"
+stay attached, and drops fragments that cannot stand as claims: lowercase clauses of 12
 or more characters that start with a conjunction or a verb without a subject, or have
 no finite verb, compound-split clauses of 30 characters or fewer with no finite
 verb, and no-verb fragments that end in a title abbreviation or initials or start a colon
-definition label.
-FaithBench's tokenized source spacing around punctuation, brackets,
-quotes and currency symbols is normalized before quote matching, so quote and parent
+definition label. Sentence splitting keeps initials and titles ("J.R.R.", "Mr.") with
+their sentence. FaithBench's tokenized source spacing around punctuation, brackets,
+quotes and currency symbols is normalized before quote matching, and a missing space
+after sentence punctuation before a capital letter is restored, so quote and parent
 text stay verbatim and readable. A summary is predicted faithful only when every valid
 clause is accepted; one rejected valid clause predicts unfaithful. Schema-invalid
 clauses are reported separately and excluded from the rule; a record with no valid
@@ -2379,10 +2381,11 @@ rejected. Dataset files:
 - FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
   Boilerplate and meta text is stripped, ordinal references are resolved, and compound
   sentences are split into clauses. Each valid clause is checked as a claim
-  (`point = interpretation = clause`, Gates A and B) against the normalized context; a
-  When the single best quote fails, the clause is retried with the best sentence plus
-  the adjacent sentence with higher word overlap, if the pair stays within the
-  600-character quote limit. A summary is predicted faithful only when every valid
+  (`point = interpretation = clause`, Gates A and B) against the normalized context.
+  Each clause first uses the single best sentence. When that quote fails, the clause is
+  retried with the best contiguous span of up to two sentences by target-word overlap,
+  if the span stays within the 600-character quote limit. A summary is predicted
+  faithful only when every valid
   clause is accepted. `schema_invalid` clauses are counted separately, and a record with
   no valid clause is counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
   against the human label. An undefined rate (zero denominator) is reported as `null`
