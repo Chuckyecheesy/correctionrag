@@ -25,8 +25,19 @@ def test_drafter_and_retry_prompts_require_a_real_interpretation() -> None:
         assert "do not repeat the point" in prompt.lower()
 
     assert "so what" in drafter
+    assert "SIMPLE FACT INTERPRETATION" in drafter
+    assert "The 2-year period is the length of warranty coverage" in drafter
     assert "new interpretation" in retry
+    assert "The 2-year period is the length of warranty coverage" in retry
     assert "SCOPE_OVERREACH" in retry
     assert len(critic_agent.RESTATEMENT_HINT) <= 300
     assert "so what" in critic_agent.RESTATEMENT_HINT
     assert "The evidence" in critic_agent.RESTATEMENT_HINT
+
+
+def test_critic_prompt_keeps_scope_overreach_narrow() -> None:
+    critic = render("critic_agent", schema="{}")
+
+    assert "SCOPE_OVERREACH CHECK" in critic
+    assert "does not widen the claim" in critic
+    assert "mice to patients" in critic

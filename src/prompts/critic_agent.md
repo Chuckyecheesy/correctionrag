@@ -58,3 +58,11 @@ OUTPUT LAW
   and why the chunk defeats it.
 - Output JSON only, matching this JSON Schema.
 $schema
+
+SCOPE_OVERREACH CHECK
+- A claim that stays with one named part or subject is not SCOPE_OVERREACH. Do not invent
+  a broader claim that the text does not contain. Example: a claim about the battery pack
+  warranty does not claim a warranty for the frame or the whole bicycle.
+- The user question does not widen the claim. Use SCOPE_OVERREACH only when the claim
+  itself moves beyond the source, such as mice to patients, or one trial to standard
+  practice.
