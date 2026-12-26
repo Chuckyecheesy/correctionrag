@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Protocol
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from benchmarks.metrics import ratio
 from benchmarks.records import load_jsonl
@@ -46,11 +46,22 @@ class RAGTruthE2EMetrics:
 
 
 class AnswerabilityRecord(StrictModel):
-    """One answerable question and the facts a useful answer must contain."""
+    """One answerable or unanswerable question for the answerability fixture."""
 
     id: str = Field(min_length=1)
     question: str = Field(min_length=1)
-    expected_facts: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    answerable: bool = True
+    expected_facts: list[Annotated[str, Field(min_length=1)]] = Field(
+        default_factory=list
+    )
+
+    @model_validator(mode="after")
+    def _facts_fit_answerability(self) -> AnswerabilityRecord:
+        if self.answerable and not self.expected_facts:
+            raise ValueError("answerable question needs expected facts")
+        if not self.answerable and self.expected_facts:
+            raise ValueError("unanswerable question must not have expected facts")
+        return self
 
 
 class AnswerResult(StrictModel):
@@ -71,8 +82,12 @@ class AnswerabilityMetrics:
     questions: int
     answered: int
     refused: int
+    answerable_questions: int
+    unanswerable_questions: int
     coverage: float | None
     over_refusal: float | None
+    unanswerable_refused: int
+    unanswerable_refusal_rate: float | None
     expected_facts: int
     expected_facts_matched: int
     expected_fact_recall: float | None
@@ -129,9 +144,13 @@ def evaluate_answerability(
     records: Sequence[AnswerabilityRecord],
     answerer: Answerer,
 ) -> AnswerabilityMetrics:
-    """Measure coverage, over-refusal and expected-fact usefulness on answerable QA."""
+    """Measure answerable coverage/over-refusal and unanswerable refusal."""
     questions = len(records)
     answered = 0
+    answerable_questions = 0
+    answerable_answered = 0
+    unanswerable_questions = 0
+    unanswerable_refused = 0
     expected_facts = 0
     expected_facts_matched = 0
     useful_answers = 0
@@ -139,6 +158,14 @@ def evaluate_answerability(
         result = answerer(record.question)
         if result.claims:
             answered += 1
+        if not record.answerable:
+            unanswerable_questions += 1
+            if not result.claims:
+                unanswerable_refused += 1
+            continue
+        answerable_questions += 1
+        if result.claims:
+            answerable_answered += 1
         matched = sum(
             1
             for fact in record.expected_facts
@@ -149,15 +176,20 @@ def evaluate_answerability(
         if matched == len(record.expected_facts):
             useful_answers += 1
     refused = questions - answered
+    answerable_refused = answerable_questions - answerable_answered
     return AnswerabilityMetrics(
         questions=questions,
         answered=answered,
         refused=refused,
-        coverage=ratio(answered, questions),
-        over_refusal=ratio(refused, questions),
+        answerable_questions=answerable_questions,
+        unanswerable_questions=unanswerable_questions,
+        coverage=ratio(answerable_answered, answerable_questions),
+        over_refusal=ratio(answerable_refused, answerable_questions),
+        unanswerable_refused=unanswerable_refused,
+        unanswerable_refusal_rate=ratio(unanswerable_refused, unanswerable_questions),
         expected_facts=expected_facts,
         expected_facts_matched=expected_facts_matched,
         expected_fact_recall=ratio(expected_facts_matched, expected_facts),
         useful_answers=useful_answers,
-        useful_answer_rate=ratio(useful_answers, questions),
+        useful_answer_rate=ratio(useful_answers, answerable_questions),
     )

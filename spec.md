@@ -2464,13 +2464,17 @@ with `latency` is rejected. Dataset files:
   has `text` and the human `supported` boolean. `claims: []` is a refusal. UCR is
   unsupported claims / emitted claims; coverage is questions with at least one emitted
   claim / questions. The target is UCR ≤ 2.0%, hard fail > 5.0%.
-- Answerability record: `id`, `question`, and a non-empty `expected_facts` list. The
+- Answerability record: `id`, `question`, optional `answerable` boolean (default true),
+  and `expected_facts`. Answerable records need a non-empty `expected_facts` list;
+  unanswerable records set `answerable: false` and must not have expected facts. The
   evaluator runs the full graph once per question (or a supplied answerer in tests) and
-  checks the emitted points and interpretations. Coverage is questions with at least one
-  locked claim / questions. Over-refusal is answerable questions with no locked claim /
-  questions. Expected-fact recall is matched expected facts / expected facts; an answer
-  is useful when every expected fact appears in an emitted claim. The target is
-  over-refusal ≤ 10%, hard fail > 20%.
+  checks the emitted points and interpretations. Total `answered` and `refused` count all
+  questions. Coverage is answered answerable questions / answerable questions.
+  Over-refusal is refused answerable questions / answerable questions. Unanswerable
+  refusal rate is refused unanswerable questions / unanswerable questions. Expected-fact
+  recall is matched expected facts / expected facts; an answer is useful when every
+  expected fact appears in an emitted claim. Over-refusal targets and recall use
+  answerable records only. The target is over-refusal ≤ 10%, hard fail > 20%.
 
 **Public Python API.** Callers import from the `benchmarks` package, not from its
 submodules. `benchmarks.__all__` re-exports `run_eval`, `format_report`, `Target` and

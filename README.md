@@ -40,7 +40,7 @@ and resume-ready bullets are in [`RESULTS.md`](RESULTS.md).
 
 | Check | Measured result |
 |---|---|
-| Non-model test suite | 431 passed |
+| Non-model test suite | 434 passed |
 | Coverage gate (`verification/` + `graph/`) | 96.89% |
 | Gate A p99, 4 claims | 9.18 ms (target ≤ 5 ms: missed; hard fail > 20 ms: not crossed) |
 | FaithBench, 750 records, `lite`, seed 42 | κ 0.2454, agreement 0.7147 (target ≥ 0.60: missed; hard fail < 0.40) |
@@ -136,8 +136,9 @@ pei-rag eval --dataset faithbench --data data/benchmarks/faithbench.jsonl --limi
 
 Datasets are local JSONL files with one record per line. The RAGTruth and FaithBench
 files live under `data/benchmarks/` (git-ignored) and never contain source text in the
-repository. The small synthetic answerability fixture is committed at
-`examples/answerability/questions.jsonl`; its questions answer facts in
+repository. The synthetic answerability fixture is committed at
+`examples/answerability/questions.jsonl`; it has answerable questions with expected
+facts and unanswerable questions that should be refused. Its questions use facts in
 `examples/demo_corpus/`. Ingest that corpus before running the real answerability eval:
 
 ```bash

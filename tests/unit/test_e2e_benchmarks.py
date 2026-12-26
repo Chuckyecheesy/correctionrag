@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 import benchmarks
 import cli
@@ -225,16 +226,81 @@ def test_answerability_passes_when_all_questions_are_answered_with_facts() -> No
     assert blocked is False
 
 
+def test_answerability_tracks_unanswerable_refusal_separately() -> None:
+    records = [
+        AnswerabilityRecord(id="a1", question="qa1", expected_facts=["alpha"]),
+        AnswerabilityRecord(id="a2", question="qa2", expected_facts=["beta"]),
+        AnswerabilityRecord(id="u1", question="qu1", answerable=False),
+        AnswerabilityRecord(id="u2", question="qu2", answerable=False),
+    ]
+    answers = {
+        "qa1": AnswerResult(exit_reason="VERIFIED", claims=["Value alpha."]),
+        "qa2": AnswerResult(exit_reason="VERIFICATION_FAILED", claims=[]),
+        "qu1": AnswerResult(exit_reason="VERIFICATION_FAILED", claims=[]),
+        "qu2": AnswerResult(exit_reason="VERIFIED", claims=["Unsupported answer."]),
+    }
+
+    metrics = evaluate_answerability(records, lambda question: answers[question])
+
+    assert metrics.questions == 4
+    assert metrics.answerable_questions == 2
+    assert metrics.unanswerable_questions == 2
+    assert metrics.answered == 2
+    assert metrics.refused == 2
+    assert metrics.coverage == pytest.approx(0.5)
+    assert metrics.over_refusal == pytest.approx(0.5)
+    assert metrics.unanswerable_refused == 1
+    assert metrics.unanswerable_refusal_rate == pytest.approx(0.5)
+    assert metrics.expected_facts == 2
+    assert metrics.expected_facts_matched == 1
+    assert metrics.expected_fact_recall == pytest.approx(0.5)
+    assert metrics.useful_answers == 1
+    assert metrics.useful_answer_rate == pytest.approx(0.5)
+
+
+def test_answerability_record_requires_expected_facts_only_for_answerable() -> None:
+    with pytest.raises(ValidationError, match="answerable question needs expected facts"):
+        AnswerabilityRecord(id="a1", question="qa1")
+    with pytest.raises(
+        ValidationError, match="unanswerable question must not have expected facts"
+    ):
+        AnswerabilityRecord(
+            id="u1", question="qu1", answerable=False, expected_facts=["alpha"]
+        )
+
+    record = AnswerabilityRecord(id="u1", question="qu1", answerable=False)
+    assert record.answerable is False
+    assert record.expected_facts == []
+
+
 def test_answerability_loader_and_committed_fixture() -> None:
     records = load_answerability(FIXTURE)
-    assert len(records) == 5
-    assert all(record.expected_facts for record in records)
-    assert {record.id for record in records} == {
+    answerable = {record.id for record in records if record.answerable}
+    unanswerable = {record.id for record in records if not record.answerable}
+
+    assert len(records) == 15
+    assert len(answerable) == 10
+    assert len(unanswerable) == 5
+    assert all(record.expected_facts for record in records if record.answerable)
+    assert all(not record.expected_facts for record in records if not record.answerable)
+    assert answerable == {
         "alder-frame-warranty",
         "alder-battery-warranty",
         "return-window",
         "standard-shipping",
         "express-shipping",
+        "brake-check-interval",
+        "warranty-repair-contact",
+        "return-approval",
+        "refund-timing",
+        "same-day-dispatch",
+    }
+    assert unanswerable == {
+        "tire-warranty",
+        "restocking-fee",
+        "canada-shipping-cost",
+        "support-phone",
+        "cash-on-delivery",
     }
 
 
@@ -308,6 +374,39 @@ def test_runner_answerability_uses_supplied_answerer_and_targets(
     assert report["hard_fail"] is True
 
 
+def test_runner_answerability_reports_unanswerable_refusal_rate(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "questions.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps(record)
+            for record in [
+                {"id": "a1", "question": "qa1", "expected_facts": ["alpha"]},
+                {"id": "u1", "question": "qu1", "answerable": False},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_eval(
+        "answerability",
+        data=path,
+        answerer=lambda question: AnswerResult(
+            exit_reason="VERIFIED" if question == "qa1" else "VERIFICATION_FAILED",
+            claims=["The answer includes alpha."] if question == "qa1" else [],
+        ),
+    )
+
+    assert report["answerable_questions"] == 1
+    assert report["unanswerable_questions"] == 1
+    assert report["coverage"] == 1.0
+    assert report["over_refusal"] == 0.0
+    assert report["unanswerable_refused"] == 1
+    assert report["unanswerable_refusal_rate"] == 1.0
+    assert report["hard_fail"] is False
+
+
 def test_runner_answerability_fixture_requires_real_answerer_when_not_supplied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -318,11 +417,14 @@ def test_runner_answerability_fixture_requires_real_answerer_when_not_supplied(
         ),
     )
 
-    report = run_eval("answerability", limit=1, seed=42)
+    report = run_eval("answerability")
 
     assert report["dataset"] == "answerability"
-    assert report["questions"] == 1
+    assert report["questions"] == len(load_answerability(FIXTURE))
+    assert report["answerable_questions"] == 10
+    assert report["unanswerable_questions"] == 5
     assert report["coverage"] == 1.0
+    assert report["over_refusal"] == 0.0
     assert report["hard_fail"] is False
 
 
