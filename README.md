@@ -271,6 +271,16 @@ Changing any of them requires **all four**: a new test row, both `config/*.yaml`
 
 ---
 
+## Feedback and security
+
+- Bugs, feature requests, and general feedback: use the
+  [GitHub issue chooser](https://github.com/Chuckyecheesy/correctionrag/issues/new/choose).
+- Security vulnerabilities: do not open a public issue. Use the
+  [private security advisory form](https://github.com/Chuckyecheesy/correctionrag/security/advisories/new).
+  See [`SECURITY.md`](SECURITY.md) for scope and what to include.
+
+---
+
 ## Contributing
 
 Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md) before your first
@@ -278,8 +288,10 @@ PR. The short version: the funnel is test-first, invariants are hard constraints
 than style preferences, and a change is not done until `pytest -m "not model"`,
 `ruff check .`, `mypy --strict src` and `scripts/check_config_parity.py` all pass.
 
-- Design questions → open an issue quoting the `spec.md` section you disagree with.
-- Security reports → [`SECURITY.md`](SECURITY.md), never a public issue.
+- Design questions → [open an issue](https://github.com/Chuckyecheesy/correctionrag/issues/new/choose)
+  quoting the `spec.md` section you disagree with.
+- Security reports → [private security advisory](https://github.com/Chuckyecheesy/correctionrag/security/advisories/new),
+  never a public issue. See [`SECURITY.md`](SECURITY.md).
 - Behaviour expectations → [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 
 ---
