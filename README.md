@@ -40,7 +40,7 @@ and resume-ready bullets are in [`RESULTS.md`](RESULTS.md).
 
 | Check | Measured result |
 |---|---|
-| Non-model test suite | 416 passed |
+| Non-model test suite | 428 passed |
 | Coverage gate (`verification/` + `graph/`) | 96.89% |
 | Gate A p99, 4 claims | 9.18 ms (target ≤ 5 ms: missed; hard fail > 20 ms: not crossed) |
 | FaithBench, 750 records, `lite`, seed 42 | κ 0.2454, agreement 0.7147 (target ≥ 0.60: missed; hard fail < 0.40) |
@@ -112,7 +112,7 @@ for the v0.1.0 release notes and measured results.
 | CLI: `ingest`, `refresh`, `ask`, `eval` | ✅ complete (`src/cli.py`) |
 | Model download script | ✅ complete (`scripts/download_models.py`) |
 | Preset parity gate + unit/integration suite | ✅ complete (`scripts/check_config_parity.py`, `pytest -m "not model"`) |
-| Repeatable metrics: `pei-rag eval` (RAGTruth, FaithBench, Gate A latency) | ✅ complete (`src/benchmarks/`) |
+| Repeatable metrics: `pei-rag eval` (RAGTruth, end-to-end audits, answerability, FaithBench, Gate A latency) | ✅ complete (`src/benchmarks/`) |
 
 Model-dependent release checks (`pytest -m model`) and the `full` GPU preset are run by a
 maintainer on the target hardware, not in CI. Contributions that add benchmark coverage
@@ -129,11 +129,23 @@ the same sample every time.
 ```bash
 pei-rag eval --dataset latency --limit 200        # Gate A p99 for 4 claims, no models
 pei-rag eval --dataset ragtruth --data data/benchmarks/ragtruth.jsonl --limit 150 --json
+pei-rag eval --dataset ragtruth_e2e --data data/benchmarks/ragtruth_e2e.jsonl
+pei-rag eval --dataset answerability --preset lite
 pei-rag eval --dataset faithbench --data data/benchmarks/faithbench.jsonl --limit 150
 ```
 
-Datasets are local JSONL files with one record per line. They are git-ignored and never
-contain source text in the repository. Convert official files with:
+Datasets are local JSONL files with one record per line. The RAGTruth and FaithBench
+files live under `data/benchmarks/` (git-ignored) and never contain source text in the
+repository. The small synthetic answerability fixture is committed at
+`examples/answerability/questions.jsonl`; its questions answer facts in
+`examples/demo_corpus/`. Ingest that corpus before running the real answerability eval:
+
+```bash
+pei-rag ingest examples/demo_corpus --preset lite
+pei-rag eval --dataset answerability --preset lite
+```
+
+Convert official files with:
 
 ```bash
 python scripts/convert_benchmarks.py ragtruth --responses response.jsonl --source-info source_info.jsonl --output data/benchmarks/ragtruth.jsonl
@@ -142,13 +154,23 @@ python scripts/convert_benchmarks.py faithbench --input data_for_release/batch_*
 
 - RAGTruth record: `{"id": "...", "context": "...", "question": "...", "spans":
   [{"text": "...", "label": "hallucinated|faithful", "implicit_true": false}]}`.
+- RAGTruth end-to-end record: `{"id": "...", "context": "...", "question": "...",
+  "claims": [{"text": "...", "supported": true}]}`. `claims` holds the emitted locked
+  claims after an engine run; a human sets `supported`. `claims: []` is a refusal.
+- Answerability record: `{"id": "...", "question": "...", "expected_facts": ["..."]}`.
+  Each question is answerable from the indexed corpus. A fact match ignores case and
+  punctuation, so `$35` matches `costs $35.`.
 - FaithBench record: `{"id": "...", "context": "...", "summary": "...", "label":
   "faithful|unfaithful"}`.
 
 RAGTruth reports hallucination recall, true-claim acceptance and span F1; `implicit_true`
-spans are reported separately. FaithBench reports Cohen's kappa. Spans or sentences that
-cannot form a valid claim are counted as `schema_invalid` and excluded from the rates.
-Only aggregate metrics are printed, never dataset text.
+spans are reported separately. RAGTruth end-to-end reports `ucr` (unsupported claims /
+emitted claims) and `coverage` (questions with at least one emitted claim / questions).
+Answerability reports `coverage`, `over_refusal` (answerable questions with no locked
+claim / questions), `expected_fact_recall`, and `useful_answer_rate` (questions where all
+expected facts appear in emitted claims). FaithBench reports Cohen's kappa. Spans or
+sentences that cannot form a valid claim are counted as `schema_invalid` and excluded
+from the rates. Only aggregate metrics are printed, never dataset text.
 
 Python callers import the same operations from the `benchmarks` package, not from its
 submodules:

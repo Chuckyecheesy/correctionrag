@@ -2320,6 +2320,14 @@ every emitted claim. Report **UCR** (unsupported claim rate per emitted claim) a
 user cares about, and it is expensive, so it runs at n=150 per task, sampled once per
 release, with the sample seed committed.
 
+The audited artifact is a JSONL file (default `data/benchmarks/ragtruth_e2e.jsonl`,
+git-ignored) with one record per QA item: `id`, `context`, `question`, and `claims`, where
+each claim has `text` and the human `supported` boolean. `claims: []` records a refusal.
+`pei-rag eval --dataset ragtruth_e2e` computes UCR (unsupported claims / emitted claims)
+and coverage (questions with at least one emitted claim / questions). A missing audit
+field fails validation; when there are no emitted claims, UCR is `null` and the target
+is blocked.
+
 ### 18.3 FaithBench
 
 FaithBench (Vectara/FaithJudge line of work) provides ~1,000 human-annotated
@@ -2371,19 +2379,20 @@ Release targets, measured by `src/benchmarks/`, tracked per preset. They are goa
 release note must state measured values, and a release that misses a hard target is
 blocked, not annotated.
 
-**Repeatable measurement.** `pei-rag eval --dataset ragtruth|faithbench|latency` runs the
-benchmarks and exits 1 when a hard-fail limit in the table below is crossed. It prints
-only aggregate metrics, never dataset text. `--limit N` samples N records with
+**Repeatable measurement.** `pei-rag eval --dataset ragtruth|ragtruth_e2e|faithbench|answerability|latency`
+runs the benchmarks and exits 1 when a hard-fail limit in the table below is crossed. It
+prints only aggregate metrics, never dataset text. `--limit N` samples N records with
 `--seed S` (default `models.seed`), keeping dataset order; the same dataset, limit and
 seed give the same sample. `--json` emits the report object (metadata, metric values,
 per-target check objects and `hard_fail`). `--dataset latency` needs no dataset or model:
 it times a fixed batch of four Gate A claims over a ~6 KB parent for `--limit` repeats
-(default 200) and reports p50, p95 and p99 in milliseconds. Ragtruth and faithbench read
-local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored). Dataset loading
-and conversion validate types and required fields explicitly: a malformed line, record,
-label, annotation or source reference fails with the file and line or sample index instead
-of silently dropping input or defaulting a label. Passing `--data` with `latency` is
-rejected. Dataset files:
+(default 200) and reports p50, p95 and p99 in milliseconds. Ragtruth, ragtruth_e2e and
+faithbench read local JSONL files (default `data/benchmarks/<dataset>.jsonl`, git-ignored).
+Answerability defaults to the committed fixture `examples/answerability/questions.jsonl`.
+Dataset loading and conversion validate types and required fields explicitly: a malformed
+line, record, label, annotation or source reference fails with the file and line or
+sample index instead of silently dropping input or defaulting a label. Passing `--data`
+with `latency` is rejected. Dataset files:
 
 - RAGTruth record: `id`, `context`, optional `question`, and `spans` where each span has
   `text`, `label` (`hallucinated` or `faithful`) and optional `implicit_true`. Each span
@@ -2409,17 +2418,31 @@ rejected. Dataset files:
   no valid clause is counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
   against the human label. An undefined rate (zero denominator) is reported as `null`
   and blocks the run instead of becoming a fake zero.
+- RAGTruth end-to-end record: `id`, `context`, `question`, and `claims`, where each claim
+  has `text` and the human `supported` boolean. `claims: []` is a refusal. UCR is
+  unsupported claims / emitted claims; coverage is questions with at least one emitted
+  claim / questions. The target is UCR ≤ 2.0%, hard fail > 5.0%.
+- Answerability record: `id`, `question`, and a non-empty `expected_facts` list. The
+  evaluator runs the full graph once per question (or a supplied answerer in tests) and
+  checks the emitted points and interpretations. Coverage is questions with at least one
+  locked claim / questions. Over-refusal is answerable questions with no locked claim /
+  questions. Expected-fact recall is matched expected facts / expected facts; an answer
+  is useful when every expected fact appears in an emitted claim. The target is
+  over-refusal ≤ 10%, hard fail > 20%.
 
 **Public Python API.** Callers import from the `benchmarks` package, not from its
 submodules. `benchmarks.__all__` re-exports `run_eval`, `format_report`, `Target` and
 `assess_targets`; the dataset types and evaluators `RAGTruthRecord`, `RAGTruthSpan`,
-`load_ragtruth`, `evaluate_ragtruth`, `RAGTruthMetrics`, `FaithBenchRecord`,
+`load_ragtruth`, `evaluate_ragtruth`, `RAGTruthMetrics`, `RAGTruthE2ERecord`,
+`AuditedClaim`, `load_ragtruth_e2e`, `evaluate_ragtruth_e2e`, `RAGTruthE2EMetrics`,
+`AnswerabilityRecord`, `AnswerResult`, `Answerer`, `load_answerability`,
+`evaluate_answerability`, `AnswerabilityMetrics`, `FaithBenchRecord`,
 `load_faithbench`, `evaluate_faithbench`, `FaithBenchMetrics`, `summary_clauses` and
 `normalize_context`; `measure_gate_a_latency` and `LatencyMetrics`;
-`build_claim_verifier`, `Verifier` and `sample_records`; the metric helpers `ratio`,
-`span_f1`, `cohen_kappa` and `percentile`; and the converters `convert_ragtruth`,
-`convert_faithbench` and `write_jsonl`. `scripts/convert_benchmarks.py` is only the CLI
-wrapper around those converters.
+`build_claim_verifier`, `build_answerer`, `Verifier` and `sample_records`; the metric
+helpers `ratio`, `span_f1`, `cohen_kappa` and `percentile`; and the converters
+`convert_ragtruth`, `convert_faithbench` and `write_jsonl`.
+`scripts/convert_benchmarks.py` is only the CLI wrapper around those converters.
 
 | Metric | Target | Hard fail |
 |---|---|---|

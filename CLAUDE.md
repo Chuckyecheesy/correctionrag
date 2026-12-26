@@ -358,7 +358,11 @@ The fallback string is exact and unmodified. Diagnostics belong in `exit_reason`
   reported separately and excluded — a closed-world verifier *should* reject a true
   statement the context does not contain.
 - **RAGTruth end-to-end** (secondary, n=150/task): run the engine, human-audit every
-  emitted claim, report UCR ≤ 2% and coverage.
+  emitted claim, report UCR ≤ 2% and coverage. `pei-rag eval --dataset ragtruth_e2e`
+  scores the audited JSONL; missing audit labels fail validation.
+- **Answerability**: `pei-rag eval --dataset answerability` runs answerable questions
+  with expected facts and reports coverage, over-refusal ≤ 10% (hard fail > 20%),
+  expected-fact recall and useful-answer rate.
 - **FaithBench**: claim-level agreement, Cohen's κ ≥ 0.60, because the label distribution
   is skewed and raw accuracy flatters everything.
 - Gate budgets: A p99 ≤ 5 ms, B p99 ≤ 50 ms (`full`) / 150 ms (`lite`).

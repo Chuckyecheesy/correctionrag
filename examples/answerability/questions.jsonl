@@ -1,0 +1,5 @@
+{"id": "alder-frame-warranty", "question": "What is the frame warranty on the Alder City commuter bicycle?", "expected_facts": ["10-year frame warranty"]}
+{"id": "alder-battery-warranty", "question": "How long is the battery pack warranty?", "expected_facts": ["2-year warranty"]}
+{"id": "return-window", "question": "How many days do customers have to return unused bicycles?", "expected_facts": ["30 days"]}
+{"id": "standard-shipping", "question": "How long does standard shipping within the United States take?", "expected_facts": ["5 to 7 business days"]}
+{"id": "express-shipping", "question": "How fast is express shipping and what does it cost?", "expected_facts": ["2 business days", "$35"]}
