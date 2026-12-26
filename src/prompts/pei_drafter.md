@@ -59,7 +59,9 @@ INTERPRETATION LAW
 - Do not repeat the point. Never copy the point sentence into `interpretation`, not at
   the start and not after a connector such as "because", "so", "The fact that ...
   implies ...", or "This shows that ...". "The evidence confirms that <point>" is not
-  an interpretation.
+  an interpretation. Adding words after the point sentence ("<point>, ensuring that
+  ...") still copies the point and fails Gate C. Never begin `interpretation` with
+  the point sentence.
 - Wording examples (illustration only, not evidence):
   point: "Revenue grew 12 percent in 2021."
   BAD (describes the evidence): "The report states revenue increased by 12 percent
@@ -121,8 +123,26 @@ evidence confirms."
 GOOD (states meaning): "The 14-day period sets how long a reader has to collect a
 reserved book."
 
+REQUIREMENT POINTS
+- When the point states a rule or a requirement ("is required", "must", "may only"),
+  replace the point sentence with plain words: say who must act, and when the rule
+  applies. Never keep the point sentence and add words after it. Start the
+  interpretation with a different subject, such as "A customer ..." or "No ...". Do
+  not add a reason the quote does not give.
+  point: "Guests must sign in at the front desk."
+  BAD (keeps point and adds a clause): "Guests must sign in at the front desk,
+  ensuring the lobby is secure."
+  BAD (describes evidence): "Guests must sign in at the front desk, as the policy
+  states."
+  GOOD (replaces point): "A guest cannot pass the front desk without signing in."
+
 FINAL INTERPRETATION CHECK
 - If `interpretation` contains the word "evidence", "quote", "source", "report",
   "document", "passage", or "text", delete that phrase and state the meaning directly.
+- If `interpretation` begins with the point sentence, even with extra words after it,
+  delete the point sentence and state only the meaning.
 - If `interpretation` copies the point after "The fact that", rewrite it with the meaning
   of the fact for the subject, not a restatement.
+- If `interpretation` only repeats the point in other words, rewrite it to state the
+  meaning of the fact for the subject.
+- Change the interpretation only. Keep the point and the quote unchanged.

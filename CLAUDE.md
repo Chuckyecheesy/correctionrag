@@ -304,8 +304,9 @@ Each prompt carries a load-bearing law. Removing it is a product change:
   numeric form, never compute), interpretation law (name what the quote says and connect
   it to the point, analyze how or why the evidence connects to it, the "so what"; never
   repeat the point or describe the evidence; copy the source's numeric form; preserve
-  modality/negation/exception, no new atoms; includes one prose wording example of the
-  required shape).
+  modality/negation/exception, no new atoms; for a rule or requirement point, states
+  what the rule means in practice; includes prose wording examples of the required
+  shape). A retry that repairs an interpretation keeps the point and quote unchanged.
 - **critic_agent** — default verdict FAIL, full flaw-category taxonomy, `PASS` must carry
   `NONE`, critique ≤ 300 chars naming the defective phrase and the qualifying chunk text.
   `UNSUPPORTED_INTERPRETATION` covers unsupported additions, an interpretation that
