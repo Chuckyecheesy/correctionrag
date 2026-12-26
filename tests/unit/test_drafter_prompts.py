@@ -21,11 +21,19 @@ def test_drafter_and_retry_prompts_require_a_real_interpretation() -> None:
         assert "The policy" in prompt
         assert "According to" in prompt
         assert "as stated in the evidence" in prompt
+        assert "as the evidence states" in prompt
+        assert "The fact that" in prompt
         assert "The 30 days apply after delivery" in prompt
         assert "do not repeat the point" in prompt.lower()
 
     assert "so what" in drafter
+    assert "modality word" in drafter
+    assert "usually" in drafter
+    assert "as the evidence confirms" in drafter
+    assert "as the evidence confirms" in retry
+    assert "dropped modality" in retry
     assert "SIMPLE FACT INTERPRETATION" in drafter
+    assert "FINAL INTERPRETATION CHECK" in drafter
     assert "The 2-year period is the length of warranty coverage" in drafter
     assert "new interpretation" in retry
     assert "The 2-year period is the length of warranty coverage" in retry
@@ -41,3 +49,4 @@ def test_critic_prompt_keeps_scope_overreach_narrow() -> None:
     assert "SCOPE_OVERREACH CHECK" in critic
     assert "does not widen the claim" in critic
     assert "mice to patients" in critic
+    assert "as the evidence states" in critic

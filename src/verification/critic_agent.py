@@ -42,10 +42,10 @@ from prompts import render
 REPAIR_HINT = "Rework the interpretation to remove the named flaw, or drop the claim."
 ERROR_HINT = "Re-draft the claim; the critic response was not a usable verdict."
 RESTATEMENT_HINT = (
-    'Rewrite the interpretation to analyze how or why the evidence connects to the point '
-    '(the "so what"). Do not start with "The evidence", "The quote", "The policy", '
-    '"The report", or "According to". Express the meaning or consequence in new words; '
-    "do not repeat the point. Or drop the claim."
+    'Analyze how or why the evidence connects to the point (the "so what"). Do not '
+    'open with "The evidence", "The quote", "The policy", "The report", or '
+    '"According to", and do not append "as the evidence states". Do not repeat the '
+    "point. Or drop the claim."
 )
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -93,6 +93,22 @@ _ATTRIBUTION_PREFIXES = (
     "it states that",
     "it says that",
     "according to",
+)
+# An attribution phrase appended to the interpretation (or placed mid-sentence) also
+# describes the evidence instead of analyzing the link. Gate C fails it without spending
+# a critic call, like the opener check above.
+_ATTRIBUTION_PHRASE_RE = re.compile(
+    r"\b(?:"
+    r"as\s+(?:the\s+)?(?:evidence|quote|report|policy|document|source|text|passage)"
+    r"\s+(?:states?|says?|shows?|notes?|confirms?)"
+    r"|as\s+(?:stated|shown|noted|reported|said)\s+in\s+the\s+"
+    r"(?:evidence|quote|report|policy|document|source|text|passage)"
+    r"|according\s+to\s+the\s+"
+    r"(?:evidence|quote|report|policy|document|source|text|passage)"
+    r"|the\s+(?:evidence|quote|report|policy|document|source|text|passage)"
+    r"\s+(?:states?|says?|shows?|notes?|confirms?)"
+    r")\b",
+    re.IGNORECASE,
 )
 _T = TypeVar("_T")
 
@@ -176,14 +192,17 @@ def _is_restatement_only(claim: AtomicClaim) -> bool:
     """True when the interpretation repeats the point instead of building on it.
 
     Deterministic, so a restatement fails closed without spending a critic call (spec.md
-    §11.4). Three shapes are rejected: an attribution opener that describes the evidence
-    ("The report states ...", "According to ..."), a copied point (even with a connector
-    such as "because"), and content words that are all already in the point. Whether the
-    remaining text analyzes the connection is the critic's judgement.
+    §11.4). Four shapes are rejected: an attribution opener that describes the evidence
+    ("The report states ...", "According to ..."), a trailing attribution phrase such as
+    "as the evidence states", a copied point (even with a connector such as "because"),
+    and content words that are all already in the point. Whether the remaining text
+    analyzes the connection is the critic's judgement.
     """
     interpretation = " ".join(claim.interpretation.casefold().split())
     point = " ".join(claim.point.casefold().split())
     if any(interpretation.startswith(prefix) for prefix in _ATTRIBUTION_PREFIXES):
+        return True
+    if _ATTRIBUTION_PHRASE_RE.search(interpretation):
         return True
     point_plain = " ".join(_PUNCT_RE.sub(" ", point).split())
     interpretation_plain = " ".join(_PUNCT_RE.sub(" ", interpretation).split())
@@ -196,12 +215,29 @@ def _is_restatement_only(claim: AtomicClaim) -> bool:
     return bool(interpretation_tokens) and interpretation_tokens <= point_tokens
 
 
+def _restatement_reason(claim: AtomicClaim) -> str:
+    """Name the exact restatement shape so the retry can repair it, not guess."""
+    interpretation = " ".join(claim.interpretation.casefold().split())
+    for prefix in _ATTRIBUTION_PREFIXES:
+        if interpretation.startswith(prefix):
+            return f'opens with attribution "{prefix}"'
+    match = _ATTRIBUTION_PHRASE_RE.search(interpretation)
+    if match is not None:
+        return f'contains attribution "{match.group(0)}"'
+    point_plain = " ".join(_PUNCT_RE.sub(" ", claim.point.casefold()).split())
+    interpretation_plain = " ".join(_PUNCT_RE.sub(" ", interpretation).split())
+    if len(point_plain) >= 12 and point_plain in interpretation_plain:
+        return f'copies the point "{claim.point}"'
+    return f'has no content beyond the point "{claim.point}"'
+
+
 def _restatement_verdict(claim: AtomicClaim) -> CriticVerdict:
+    reason = _restatement_reason(claim)
     return CriticVerdict(
         status="FAIL",
         flaw_category=FlawCategory.UNSUPPORTED_INTERPRETATION,
         critique=_clip(
-            f'Interpretation repeats the point or describes the evidence: "{claim.point}". '
+            f"Interpretation repeats the point or describes the evidence: {reason}. "
             "Analyze how or why the evidence connects to the point (the so what).",
             300,
         ),

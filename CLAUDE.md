@@ -298,19 +298,21 @@ Each prompt carries a load-bearing law. Removing it is a product change:
   verbatim, 1–3 queries, 200 chars each. It deliberately cannot see full parent text; a
   rewriter that can read the answer writes queries containing it and destroys the meaning
   of the 0.45 gate.
-- **pei_drafter** — closed-world law, atomicity law, evidence law (verbatim quote, one
-  parent per claim, 24–600 chars), number law (copy the source's numeric form, never
-  compute), interpretation law (name what the quote says and connect it to the point,
-  analyze how or why the evidence connects to it, the "so what"; never repeat the point
-  or describe the evidence; copy the source's numeric form; preserve
+- **pei_drafter** — closed-world law, atomicity law (including: `point` keeps the quote's
+  modality words such as "usually", "may", "likely"; never strengthen a hedge), evidence
+  law (verbatim quote, one parent per claim, 24–600 chars), number law (copy the source's
+  numeric form, never compute), interpretation law (name what the quote says and connect
+  it to the point, analyze how or why the evidence connects to it, the "so what"; never
+  repeat the point or describe the evidence; copy the source's numeric form; preserve
   modality/negation/exception, no new atoms; includes one prose wording example of the
   required shape).
 - **critic_agent** — default verdict FAIL, full flaw-category taxonomy, `PASS` must carry
   `NONE`, critique ≤ 300 chars naming the defective phrase and the qualifying chunk text.
   `UNSUPPORTED_INTERPRETATION` covers unsupported additions, an interpretation that
   repeats the point, and one that describes the evidence instead of analyzing the link.
-  Gate C also rejects an attribution opener ("The report states ...") or a copied point
-  deterministically before any critic call.
+  Gate C also rejects an attribution opener ("The report states ..."), a trailing
+  attribution ("as the evidence states"), or a copied point deterministically before any
+  critic call. A Gate B packet names any modality term the point dropped from the quote.
 
 Evidence is always fenced and declared data:
 

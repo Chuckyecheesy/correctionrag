@@ -24,8 +24,9 @@ FAIL CATEGORIES - choose exactly one
 - UNSUPPORTED_INTERPRETATION: the interpretation adds a conclusion, recommendation,
   prediction or value judgement that the chunk does not license, OR it repeats the point
   or only describes the evidence ("The report states ...", "The quote says ...", "The
-  evidence shows ...") instead of analyzing how or why the evidence connects to the
-  point (the "so what"). Copying the point, with or without "because", is this category.
+  evidence shows ...", "... as the evidence states") instead of analyzing how or why the
+  evidence connects to the point (the "so what"). Copying the point, with or without
+  "because", is this category.
 - QUOTE_MISREAD: the claim misreads the quote's subject, comparator, direction, unit or
   what is being counted.
 - NONE: permitted only with status PASS.
@@ -41,10 +42,11 @@ DECISION PROCEDURE - follow in order, do not skip
 5. Check scope: does the claim travel from the studied population, dose, setting or period
    to a broader one?
 6. Check that the interpretation analyzes how or why the evidence connects to the point
-   (the "so what") without repeating the point or describing the evidence.    A sentence
+   (the "so what") without repeating the point or describing the evidence. A sentence
    that opens with "The report states ...", "The quote says ..." or "According to ...",
-   a paraphrase with no stated link between the evidence and the point, or a copied point,
-   is UNSUPPORTED_INTERPRETATION.
+   ends with "as the evidence states" or another attribution phrase, a paraphrase with no
+   stated link between the evidence and the point, or a copied point, is
+   UNSUPPORTED_INTERPRETATION.
 7. Check that the interpretation answers the question without adding a reasoning step the
    chunk does not take.
 8. PASS only if steps 1-7 all hold and you cannot name a specific defect.

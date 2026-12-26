@@ -12,7 +12,10 @@ verified by all three gates.
 
 from __future__ import annotations
 
+import re
+
 from config import AppConfig
+from constants import MODALITY_TERMS
 from models import (
     AtomicClaim,
     FailurePacket,
@@ -29,7 +32,10 @@ A_REPAIR_HINT = (
     "Copy a verbatim span from the parent, and every number and name exactly, "
     "or drop the claim."
 )
-B_REPAIR_HINT = "Narrow the point until the quote alone proves it, or drop the claim."
+B_REPAIR_HINT = (
+    "Keep the quote's modality words in the point, narrow the point until the quote "
+    "alone proves it, or drop the claim."
+)
 
 
 def run_funnel(
@@ -122,19 +128,47 @@ def _a_packet(claim: AtomicClaim, result: GateAResult) -> FailurePacket:
     )
 
 
+def dropped_modalities(quote: str, point: str) -> list[str]:
+    """Modality terms present in the quote but absent from the point.
+
+    A dropped hedge strengthens the point and can push an otherwise faithful claim below
+    the Gate B entailment threshold. Naming the term gives the retry packet a concrete
+    repair instead of a vague instruction to rewrite (spec.md §11.3).
+    """
+    missing: list[str] = []
+    for term in MODALITY_TERMS:
+        if _mentions(quote, term) and not _mentions(point, term):
+            missing.append(term)
+    return missing
+
+
+def _mentions(text: str, term: str) -> bool:
+    pattern = rf"(?<!\w){re.escape(term)}(?!\w)"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
 def _b_packet(claim: AtomicClaim, result: GateBResult) -> FailurePacket:
+    missing = dropped_modalities(claim.quote, claim.point)
+    detail = (
+        f"entailment {result.entailment:.3f}, "
+        f"contradiction {result.contradiction:.3f}"
+    )
+    hint = B_REPAIR_HINT
+    if missing:
+        named = ", ".join(f'"{term}"' for term in missing)
+        detail += f"; quote modality dropped from point: {named}"
+        hint = (
+            f"Keep the quote's modality {named} in the point, narrow the point until "
+            "the quote alone proves it, or drop the claim."
+        )
     return FailurePacket(
         claim_id=claim.claim_id,
         origin="B",
         code=result.code,
-        detail=_clip(
-            f"entailment {result.entailment:.3f}, "
-            f"contradiction {result.contradiction:.3f}",
-            400,
-        ),
+        detail=_clip(detail, 400),
         evidence_missing=False,  # wording problem: a different parent would not help
         repairable=True,
-        repair_hint=B_REPAIR_HINT,
+        repair_hint=_clip(hint, 300),
     )
 
 

@@ -163,6 +163,38 @@ TRUNCATION_QUALIFIERS: tuple[str, ...] = (
     "rather than",
 )
 
+# Modality words and hedges. A point that drops one of these strengthens the source
+# statement, so Gate B can fail NLI_NOT_ENTAILED and the retry packet names the missing
+# term instead of asking for a blind rewrite (spec.md §11.3).
+MODALITY_TERMS: tuple[str, ...] = (
+    "may",
+    "might",
+    "can",
+    "could",
+    "should",
+    "would",
+    "usually",
+    "often",
+    "sometimes",
+    "typically",
+    "generally",
+    "likely",
+    "unlikely",
+    "possibly",
+    "probably",
+    "apparently",
+    "roughly",
+    "approximately",
+    "suggests",
+    "suggest",
+    "seems",
+    "appears",
+    "in some cases",
+    "is associated with",
+    "tend to",
+    "tends to",
+)
+
 # --- Chunking ----------------------------------------------------------------------
 PARENT_TOKENS = 1000
 CHILD_TOKENS = 200
