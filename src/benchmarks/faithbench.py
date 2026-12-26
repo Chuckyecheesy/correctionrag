@@ -58,8 +58,8 @@ _OPENERS = re.compile(
     re.IGNORECASE,
 )
 _ATTRIBUTION = re.compile(
-    r"^(?:(?:the|this) (?:passage|text|article|source|summary|information|context)|"
-    r"it)\s+(?:also\s+|then\s+|primarily\s+|briefly\s+)?"
+    r"^(?:the|this) (?:passage|text|article|source|summary|information|context)"
+    r"\s+(?:also\s+|then\s+|primarily\s+|briefly\s+)?"
     r"(?:states|mentions|describes|discusses|contains|provides|indicates|notes|"
     r"says|explains|highlights|shows|reports|includes|details|emphasizes|"
     r"offers|presents|gives)\s+(?:that\s+)?",
@@ -122,6 +122,11 @@ _CLAUSE_VERB = re.compile(
     re.IGNORECASE,
 )
 _FRAGMENT_CONJUNCTION = re.compile(r"^(?:and|but|or|nor|so|yet)\b", re.IGNORECASE)
+_QUALIFIER_START = re.compile(
+    r"^(?:only|except|unless|if|when|where|while|although|because|until|"
+    r"without|including|which|who|whose|that)\b",
+    re.IGNORECASE,
+)
 # Trailing fragments left when sentence splitting cuts after a title or initials,
 # for example "Chris Eubank Sr." or "Tolkien and C.S.".
 _ABBREVIATION_END = re.compile(
@@ -186,6 +191,7 @@ def _starts_clause(text: str) -> bool:
         and _CLAUSE_VERB.match(text) is None
         and _FRAGMENT_CONJUNCTION.match(text) is None
         and _NON_SUBJECT_TAIL.match(text) is None
+        and _QUALIFIER_START.match(text) is None
     )
 
 
@@ -196,7 +202,19 @@ def _split_compound(sentence: str) -> list[str]:
     so they stay attached to the clause that owns them.
     """
     clauses: list[str] = []
+    semicolon_parts: list[str] = []
     for part in sentence.split(";"):
+        if (
+            semicolon_parts
+            and _CLAUSE_VERB.search(semicolon_parts[-1])
+            and _starts_clause(part.strip())
+        ):
+            semicolon_parts.append(part)
+        elif semicolon_parts:
+            semicolon_parts[-1] += ";" + part
+        else:
+            semicolon_parts.append(part)
+    for part in semicolon_parts:
         start = 0
         matches = list(_COMPOUND.finditer(part))
         for index, match in enumerate(matches):
@@ -216,59 +234,17 @@ def _split_compound(sentence: str) -> list[str]:
 
 
 def _fit_clause(clause: str) -> list[str]:
-    """Split a too-long clause at safe boundaries so it can pass schema limits."""
+    """Split an overlong clause only into independently checkable claims."""
     if len(clause) <= MAX_INTERPRETATION_CHARS:
         return [clause]
-    raw_lines = clause.splitlines()
-    lines: list[str] = []
-    for raw_line in raw_lines:
-        line = raw_line.strip(" ,;-•*")
-        if not line or line.endswith(":") or _LIST_MARKER.match(line):
-            continue
-        if raw_line.lstrip().startswith(("-", "*", "•")) and line[:1].isupper():
-            line = line[0].lower() + line[1:]
-        lines.append(line)
-    if len(lines) > 1:
-        pieces: list[str] = []
-        for line in lines:
-            pieces.extend(_fit_clause(line))
-        return pieces
-    for pattern, joiner in (
-        (r"\s*;\s*", "; "),
-        (r"\s*:\s+", ": "),
-        (r"\s*,\s+", ", "),
-    ):
-        parts = [part.strip(" ,;:") for part in re.split(pattern, clause)]
-        parts = [part for part in parts if part]
-        if len(parts) > 1:
-            pieces = []
-            current = ""
-            for part in parts:
-                for piece in _fit_clause(part):
-                    candidate = f"{current}{joiner}{piece}" if current else piece
-                    if len(candidate) <= MAX_INTERPRETATION_CHARS:
-                        current = candidate
-                    else:
-                        if current:
-                            pieces.append(current)
-                        current = piece
-            if current:
-                pieces.append(current)
-            return pieces
-    words = clause.split()
-    pieces = []
-    current = ""
-    for word in words:
-        candidate = f"{current} {word}" if current else word
-        if len(candidate) <= MAX_INTERPRETATION_CHARS:
-            current = candidate
-        else:
-            if current:
-                pieces.append(current)
-            current = word
-    if current:
-        pieces.append(current)
-    return pieces
+    for pattern in (r"\s*;\s*", r"\s*:\s+", r"\s*,\s+", r"\s*\n\s*"):
+        parts = [part.strip() for part in re.split(pattern, clause)]
+        if len(parts) > 1 and all(
+            part and len(part) <= MAX_INTERPRETATION_CHARS and _starts_clause(part)
+            for part in parts
+        ):
+            return parts
+    return [clause]
 
 
 def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
@@ -277,7 +253,7 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
     named = re.match(
         r"^(two|three|four|multiple|several)\s+"
         r"(?:(?:separate|different|unrelated)\s+)?entities named\s+"
-        r'"?([^":\n]+?)"?(?::.*)?$',
+        r'"?([^":\n]+?)"?$',
         text,
         re.IGNORECASE,
     )
@@ -288,22 +264,26 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
         r"^(two|three|four|multiple|several)\s+"
         r"(?:(?:separate|different|unrelated)\s+)?"
         r"(?:individuals|people) named\s+"
-        r'"?([^":\n]+?)"?(?::.*)?$',
+        r'"?([^":\n]+?)"?$',
         text,
         re.IGNORECASE,
     )
     if people:
         name = people.group(2).strip().rstrip(".")
         return f"There are {people.group(1).lower()} individuals named {name}."
-    if re.match(
-        r"^(?:two|three|four|multiple|several)\s+"
+    films = re.match(
+        r"^(two|three|four|multiple|several)\s+"
         r"(?:(?:different|separate)\s+)?(?:films|movies)\b.*\btitled\b",
         text,
         re.IGNORECASE,
-    ):
+    )
+    if films:
         title = re.search(r'titled\s+"?([^".\n]+)', text, re.IGNORECASE)
         if title:
-            return f'Two different films are titled "{title.group(1).strip()}".'
+            return (
+                f'{films.group(1).capitalize()} different films are titled '
+                f'"{title.group(1).strip()}".'
+            )
     listed = re.match(
         r"^(two|three|four|multiple|several)\s+"
         r"(?:(?:separate|different|unrelated)\s+)?entities:\s*(.+)$",
@@ -327,7 +307,7 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
         content = indiv.group(2).strip().rstrip(".")
         return f"{content} are {indiv.group(1).lower()} individuals."
     separated = re.match(
-        r"^(.+?)\s+are two separate individuals\b.*$", text, re.IGNORECASE
+        r"^(.+?)\s+are two separate individuals\.?$", text, re.IGNORECASE
     )
     if separated:
         return f"{separated.group(1)} are two individuals."
@@ -394,8 +374,8 @@ def summary_clauses(summary: str) -> list[str]:
 
         Removes summary boilerplate and list formatting, resolves ordinal openings
     against the last subject or quoted title, splits compound sentences, keeps
-    meta and Note statements so the gates can judge them, splits clauses that
-    exceed the claim length limit, and drops fragments that cannot stand as
+    meta and Note statements so the gates can judge them, splits overlong clauses
+    only into independent claims, and drops fragments that cannot stand as
     claims: lowercase clauses of 12 or more characters that start with a
     conjunction or a verb without a subject, or have no finite verb, compound-split
     clauses of 30 characters or fewer with no finite verb, and no-verb fragments
@@ -433,8 +413,6 @@ def summary_clauses(summary: str) -> list[str]:
             ) and not (from_attribution and cleaned[:1].islower()):
                 continue
             for piece in _fit_clause(cleaned):
-                if piece != cleaned and _is_fragment(piece, compound_split=False):
-                    continue
                 clauses.append(piece)
     return clauses
 

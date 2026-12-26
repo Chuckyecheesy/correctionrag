@@ -628,9 +628,80 @@ def test_faithbench_mapping_keeps_discusses_notes_ordinals_and_long_clauses() ->
         + "."
     )
     assert len(long_clause) > 320
-    pieces = faithbench.summary_clauses(long_clause)
-    assert len(pieces) > 1
-    assert all(len(piece) <= 320 for piece in pieces)
+    assert faithbench.summary_clauses(long_clause) == [long_clause]
+
+
+def test_faithbench_preserves_factual_pronoun_subject() -> None:
+    record = faithbench.FaithBenchRecord(
+        id="pronoun",
+        context="The package is large and heavy. It contains four books in total.",
+        summary="The package is large. It contains five books.",
+        label="unfaithful",
+    )
+    assert faithbench.summary_clauses(record.summary) == [
+        "The package is large.",
+        "It contains five books.",
+    ]
+    seen: list[str] = []
+
+    def verify(claim: AtomicClaim, context: str) -> bool:
+        seen.append(claim.point)
+        return "five books" not in claim.point
+
+    metrics = faithbench.evaluate_faithbench([record], verify)
+    assert "It contains five books." in seen
+    assert metrics.schema_invalid == 0
+    assert metrics.true_negatives == 1
+
+
+@pytest.mark.parametrize("kind", ["entities", "individuals", "people"])
+def test_faithbench_preserves_named_entity_colon_details(kind: str) -> None:
+    summary = f"Two {kind} named Atlas: one was founded in 1900."
+    assert faithbench.summary_clauses(summary) == [summary]
+
+
+@pytest.mark.parametrize("quantity", ["two", "three", "four", "multiple", "several"])
+def test_faithbench_preserves_film_quantity(quantity: str) -> None:
+    summary = f'The passage describes {quantity} films titled "Home".'
+    assert faithbench.summary_clauses(summary) == [
+        f'{quantity.capitalize()} different films are titled "Home".'
+    ]
+
+
+def test_faithbench_preserves_individual_trailing_assertion() -> None:
+    summary = "Alice and Bob are two separate individuals born in 2100."
+    assert faithbench.summary_clauses(summary) == [summary]
+    assert faithbench.summary_clauses("Alice and Bob are two separate individuals.") == [
+        "Alice and Bob are two individuals."
+    ]
+
+
+@pytest.mark.parametrize("qualifier", ["only in mice.", "except in emergencies."])
+@pytest.mark.parametrize("separator", [",", ";"])
+def test_faithbench_retains_overlong_claim_with_qualifier(
+    qualifier: str, separator: str
+) -> None:
+    summary = "The treatment was effective " + "under controlled conditions " * 11
+    summary += f"{separator} {qualifier}"
+    assert len(summary) > 320
+    assert faithbench.summary_clauses(summary) == [summary]
+    record = faithbench.FaithBenchRecord(
+        id="qualifier",
+        context=summary,
+        summary=summary,
+        label="faithful",
+    )
+    metrics = faithbench.evaluate_faithbench([record], lambda *_: True)
+    assert metrics.schema_invalid == 1
+    assert metrics.unclassified == 1
+
+
+def test_faithbench_splits_long_independent_clauses() -> None:
+    first = "The study was conducted " + "in carefully controlled conditions " * 5
+    second = "the results were reported " + "in a peer reviewed publication " * 5
+    summary = f"{first.strip()}, {second.strip()}."
+    assert len(summary) > 320
+    assert faithbench.summary_clauses(summary) == [first.strip(), second.strip() + "."]
 
 
 def test_faithbench_mapping_normalizes_tokenized_context() -> None:

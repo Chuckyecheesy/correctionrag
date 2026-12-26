@@ -2333,23 +2333,23 @@ concise summary...`, including `I can offer the following concise summary...`) a
 list formatting lead-ins and bare list markers, and drops only hedged summary commentary
 that reports no source claim (`This summary covers...`, `The passage appears/seems to...`).
 Meta and Note sentences, including self-correction notes and negative claims about the
-passage, are kept so the gates judge them. Attribution framing (`The passage
-states/discusses...`, `It also mentions...`) is stripped, and common meta forms are
+passage, are kept so the gates judge them. Explicit attribution framing (`The passage
+states/discusses...`) is stripped, but pronoun subjects are preserved, and common meta forms are
 rewritten into checkable claims (for example `two individuals named X` becomes `There
 are two individuals named X.`, `two entities: A and B` becomes `A and B are both
 mentioned.`, and `two films titled X` becomes `Two different films are titled X.`).
 Ordinal openings (`The first`, `The second`, `The other`, optionally with `film`,
 `movie` or `one`) are resolved against the last subject or quoted title, including
 appositive and titled ordinal forms, without rewriting non-ordinal subjects. Compound
-sentences are split at semicolons and at a conjunction only when both sides are full
+sentences are split at semicolons and conjunctions only when both sides are full
 clauses, checking each candidate before the next conjunction, so list tails such as
 "and books" stay attached. Clauses longer than the
-320-character interpretation limit are split at bullet lines and safe punctuation or
-word boundaries into schema-valid pieces. Fragments that cannot stand as claims are
+320-character interpretation limit are split at punctuation or line boundaries only when
+every piece is independently checkable; otherwise the original clause is retained for
+schema-invalid accounting. Qualifiers stay attached to their claims. Fragments that cannot stand as claims are
 dropped: lowercase clauses of 12 or more characters that start with a conjunction or a
 verb without a subject, or have no finite verb, compound-split clauses of 30 characters
-or fewer with no finite verb, piece continuations that are fragments after a long-clause
-split, and no-verb fragments that end in a title abbreviation or initials or start a colon
+or fewer with no finite verb, and no-verb fragments that end in a title abbreviation or initials or start a colon
 definition label. Sentence splitting keeps initials and prefix titles ("J.R.R.", "Mr.") with
 their sentence, allows terminal abbreviations such as "Sr." and "Inc." before a sentence
 starter to end a sentence, and keeps closing quotes with the sentence they end. FaithBench's tokenized source spacing around punctuation, brackets,
@@ -2394,7 +2394,8 @@ rejected. Dataset files:
 - FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
   Boilerplate and list formatting are stripped, meta and Note statements are kept and
   common meta forms rewritten, ordinal references are resolved, compound sentences are
-  split, and overlong clauses are split into schema-valid pieces. Each valid clause is
+  split, and overlong clauses are split only into independently checkable pieces or
+  retained for schema-invalid accounting. Each valid clause is
   checked as a claim
   (`point = interpretation = clause`, Gates A and B) against the normalized context.
   Each clause first uses the single best sentence. When that quote fails, the clause is
