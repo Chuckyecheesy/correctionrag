@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from config import AppConfig, load_preset
 from ingestion.chunker import chunk_document, split_sentences
+from ingestion.parser import parse_file
 from models import Document, Section
 
 SENTENCE = "Revenue grew by ten percent in the region during the year."
@@ -92,6 +95,23 @@ def test_parents_never_cross_a_section_boundary() -> None:
             if section.heading_path == parent.heading_path
         )
         assert parent.text in section_text
+
+
+def test_demo_corpus_documents_all_produce_parent_chunks() -> None:
+    cfg: AppConfig = load_preset("lite")
+    corpus = Path(__file__).resolve().parents[2] / "examples" / "demo_corpus"
+    files = sorted(corpus.glob("*.md"))
+
+    assert [path.name for path in files] == [
+        "alder_city.md",
+        "returns.md",
+        "shipping.md",
+    ]
+    for path in files:
+        document = parse_file(path)
+        parents, children = chunk_document(document, WordCounter(), cfg)
+        assert parents, path.name
+        assert children, path.name
 
 
 def test_short_parents_are_dropped() -> None:
