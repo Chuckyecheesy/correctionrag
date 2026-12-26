@@ -25,6 +25,7 @@ No hosted APIs. No telemetry. Corpus, index and models stay on disk.
 
 | I want to... | Start here |
 |---|---|
+| See the three paths in action | [One-command demo](#one-command-demo) |
 | Use the engine | [Quickstart for users](#quickstart-for-users) |
 | Understand the guarantees | [`spec.md`](spec.md), then [`CLAUDE.md`](CLAUDE.md) |
 | Review the code | `src/verification/` (gates), `src/graph/` (funnel and assembly), `src/benchmarks/` (metrics) |
@@ -39,11 +40,37 @@ and resume-ready bullets are in [`RESULTS.md`](RESULTS.md).
 
 | Check | Measured result |
 |---|---|
-| Non-model test suite | 415 passed |
-| Coverage gate (`verification/` + `graph/`) | 96.80% |
+| Non-model test suite | 416 passed |
+| Coverage gate (`verification/` + `graph/`) | 96.89% |
 | Gate A p99, 4 claims | 9.18 ms (target ≤ 5 ms: missed; hard fail > 20 ms: not crossed) |
 | FaithBench, 750 records, `lite`, seed 42 | κ 0.2454, agreement 0.7147 (target ≥ 0.60: missed; hard fail < 0.40) |
 | Non-editable install | works; enforced by the CI job `package install (non-editable)` |
+
+---
+
+## One-command demo
+
+Run the verified, partial and refused paths on a small synthetic corpus in
+`examples/demo_corpus/`:
+
+```bash
+make demo
+# or directly: python scripts/demo_walkthrough.py
+```
+
+The walkthrough runs the real graph, Gate A, routing and assembly, and prints each node
+trace plus the Gate A/B/C verdicts for every claim. Model replies are scripted so the
+demo is deterministic and needs no models or network. It shows:
+
+- **`VERIFIED`**: one claim passes Quote, entailment and critique.
+- **`PARTIAL_VERIFIED`**: one claim passes all gates; a second fails Gate B through the
+  retry budget. The answer keeps the verified claim and says coverage is partial.
+- **`INSUFFICIENT_RETRIEVAL`**: a `HARD_LOW` retrieval exits before any model call and
+  returns the fallback string with no gate trace.
+
+The corpus files are ordinary Markdown, so you can also ingest them with
+`pei-rag ingest examples/demo_corpus --preset lite` and ask the same questions with real
+models.
 
 ---
 
