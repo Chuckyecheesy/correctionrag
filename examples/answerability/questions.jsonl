@@ -3,3 +3,13 @@
 {"id": "return-window", "question": "How many days do customers have to return unused bicycles?", "expected_facts": ["30 days"]}
 {"id": "standard-shipping", "question": "How long does standard shipping within the United States take?", "expected_facts": ["5 to 7 business days"]}
 {"id": "express-shipping", "question": "How fast is express shipping and what does it cost?", "expected_facts": ["2 business days", "$35"]}
+{"id": "brake-check-interval", "question": "How often should owners check the bicycle brakes?", "expected_facts": ["6 months"]}
+{"id": "warranty-repair-contact", "question": "Who should owners contact to schedule a warranty repair?", "expected_facts": ["Alder Bikes support"]}
+{"id": "return-approval", "question": "What is required from support before a return is accepted?", "expected_facts": ["written approval from support"]}
+{"id": "refund-timing", "question": "How long do refunds take after support receives a returned bicycle?", "expected_facts": ["10 business days"]}
+{"id": "same-day-dispatch", "question": "When do orders placed before 2 p.m. local time leave the warehouse?", "expected_facts": ["same day"]}
+{"id": "tire-warranty", "question": "What is the warranty on the bicycle tires?", "answerable": false}
+{"id": "restocking-fee", "question": "Is there a restocking fee for returned bicycles?", "answerable": false}
+{"id": "canada-shipping-cost", "question": "How much does standard shipping to Canada cost?", "answerable": false}
+{"id": "support-phone", "question": "What is the phone number for Alder Bikes support?", "answerable": false}
+{"id": "cash-on-delivery", "question": "Can customers pay cash on delivery?", "answerable": false}
