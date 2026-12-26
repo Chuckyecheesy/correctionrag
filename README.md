@@ -73,8 +73,9 @@ Two consequences worth knowing before you install it:
 
 ## Project status
 
-**Alpha, but usable end to end.** The design is complete and frozen in [`spec.md`](spec.md),
-and the full pipeline runs locally on the `lite` CPU preset.
+**Alpha, v0.1.0, but usable end to end.** The design is complete and frozen in [`spec.md`](spec.md),
+and the full pipeline runs locally on the `lite` CPU preset. See [`CHANGELOG.md`](CHANGELOG.md)
+for the v0.1.0 release notes and measured results.
 
 | Area | State |
 |---|---|
