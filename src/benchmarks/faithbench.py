@@ -271,19 +271,17 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
     if people:
         name = people.group(2).strip().rstrip(".")
         return f"There are {people.group(1).lower()} individuals named {name}."
-    films = re.match(
+    films = re.fullmatch(
         r"^(two|three|four|multiple|several)\s+"
-        r"(?:(?:different|separate)\s+)?(?:films|movies)\b.*\btitled\b",
+        r'(?:(?:different|separate)\s+)?(?:films|movies)\s+titled\s+"([^"\n]+)"\.?',
         text,
         re.IGNORECASE,
     )
     if films:
-        title = re.search(r'titled\s+"?([^".\n]+)', text, re.IGNORECASE)
-        if title:
-            return (
-                f'{films.group(1).capitalize()} different films are titled '
-                f'"{title.group(1).strip()}".'
-            )
+        return (
+            f'{films.group(1).capitalize()} different films are titled '
+            f'"{films.group(2).strip()}".'
+        )
     listed = re.match(
         r"^(two|three|four|multiple|several)\s+"
         r"(?:(?:separate|different|unrelated)\s+)?entities:\s*(.+)$",
@@ -295,7 +293,8 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
         pair = re.match(r"^(.+),\s+and\s+(.+)$", content)
         if pair:
             return (
-                f"{pair.group(1)}, and {pair.group(2)} are both mentioned."
+                f"{pair.group(1)}, and {pair.group(2)} are "
+                f"{listed.group(1).lower()} entities."
             )
     indiv = re.match(
         r"^(two|three|four|multiple|several)\s+"

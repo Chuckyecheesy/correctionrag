@@ -2336,8 +2336,10 @@ Meta and Note sentences, including self-correction notes and negative claims abo
 passage, are kept so the gates judge them. Explicit attribution framing (`The passage
 states/discusses...`) is stripped, but pronoun subjects are preserved, and common meta forms are
 rewritten into checkable claims (for example `two individuals named X` becomes `There
-are two individuals named X.`, `two entities: A and B` becomes `A and B are both
-mentioned.`, and `two films titled X` becomes `Two different films are titled X.`).
+are two individuals named X.`, `three entities: A, and B` becomes `A, and B are three
+entities.`, and `two films titled "X"` becomes `Two different films are titled "X".`).
+Film-title rewrites apply only to complete quoted title-only forms, preserving qualified
+statements unchanged.
 Ordinal openings (`The first`, `The second`, `The other`, optionally with `film`,
 `movie` or `one`) are resolved against the last subject or quoted title, including
 appositive and titled ordinal forms, without rewriting non-ordinal subjects. Compound

@@ -584,7 +584,7 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "The first one is a 2014 Indian Tamil action film directed by Siva."
     )
     assert faithbench.summary_clauses(titled) == [
-        'Two different films are titled "Veeram".',
+        'two different films titled "Veeram" (Valour).',
         "Veeram is a 2014 Indian Tamil action film directed by Siva.",
     ]
 
@@ -666,6 +666,54 @@ def test_faithbench_preserves_film_quantity(quantity: str) -> None:
     assert faithbench.summary_clauses(summary) == [
         f'{quantity.capitalize()} different films are titled "Home".'
     ]
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        'Three films titled "Veeram" were released in 2020.',
+        'Three films titled "Veeram" (Valour).',
+        "Three films titled Veeram were released in 2020.",
+    ],
+)
+def test_faithbench_preserves_film_title_details(summary: str) -> None:
+    assert faithbench.summary_clauses(summary) == [summary]
+
+
+@pytest.mark.parametrize("quantity", ["two", "three", "four", "multiple", "several"])
+def test_faithbench_preserves_listed_entity_quantity(quantity: str) -> None:
+    summary = f"{quantity.capitalize()} entities: Alpha, and Beta."
+    assert faithbench.summary_clauses(summary) == [
+        f"Alpha, and Beta are {quantity} entities."
+    ]
+
+
+def test_faithbench_scores_original_title_and_entity_counts() -> None:
+    records = [
+        faithbench.FaithBenchRecord(
+            id="films",
+            context='Two films titled "Veeram" were released in 2019.',
+            summary='Three films titled "Veeram" were released in 2020.',
+            label="unfaithful",
+        ),
+        faithbench.FaithBenchRecord(
+            id="entities",
+            context="Two entities, Alpha and Beta, are mentioned here.",
+            summary="Three entities: Alpha, and Beta.",
+            label="unfaithful",
+        ),
+    ]
+    seen: list[str] = []
+
+    def verify(claim: AtomicClaim, context: str) -> bool:
+        seen.append(claim.point)
+        return "three" not in claim.point.lower() and "2020" not in claim.point
+
+    metrics = faithbench.evaluate_faithbench(records, verify)
+    assert 'Three films titled "Veeram" were released in 2020.' in seen
+    assert "Alpha, and Beta are three entities." in seen
+    assert metrics.true_negatives == 2
+    assert metrics.schema_invalid == 0
 
 
 def test_faithbench_preserves_individual_trailing_assertion() -> None:
