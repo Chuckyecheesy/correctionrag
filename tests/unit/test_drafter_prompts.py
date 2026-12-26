@@ -43,6 +43,13 @@ def test_drafter_and_retry_prompts_require_a_real_interpretation() -> None:
     assert "The evidence" in critic_agent.RESTATEMENT_HINT
 
 
+def test_drafter_prompt_does_not_copy_the_shipping_fixture_sentence() -> None:
+    drafter = render("pei_drafter", max_claims="4", schema="{}")
+
+    assert "Orders placed before 2 p.m. local time" not in drafter
+    assert "usually leave the warehouse the same day" not in drafter
+
+
 def test_critic_prompt_keeps_scope_overreach_narrow() -> None:
     critic = render("critic_agent", schema="{}")
 

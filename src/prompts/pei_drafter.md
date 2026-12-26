@@ -113,13 +113,13 @@ not stop at a restatement. State what the fact means for the subject in plain wo
 with no phrase about the evidence. Example: point "The device has a 2-year warranty."
 BAD: "The device has a 2-year warranty, as the evidence states."
 GOOD: "The 2-year period is the length of warranty coverage for the device."
-point: "Orders placed before 2 p.m. local time usually leave the warehouse the same day."
-BAD (copies point): "The fact that orders placed before 2 p.m. local time usually leave
-the warehouse the same day implies that processing is faster."
-BAD (describes evidence): "The 2 p.m. cutoff lets orders ship the same day, as the
+point: "The library keeps reserved books for 14 days."
+BAD (copies point): "The fact that the library keeps reserved books for 14 days implies
+the policy is strict."
+BAD (describes evidence): "The library keeps reserved books for 14 days, as the
 evidence confirms."
-GOOD (states meaning): "The 2 p.m. cutoff sets how late an order can be placed to
-usually leave the warehouse that day."
+GOOD (states meaning): "The 14-day period sets how long a reader has to collect a
+reserved book."
 
 FINAL INTERPRETATION CHECK
 - If `interpretation` contains the word "evidence", "quote", "source", "report",
