@@ -81,7 +81,13 @@ def _parser() -> argparse.ArgumentParser:
     eval_cmd.add_argument(
         "--dataset",
         default="ragtruth",
-        choices=("ragtruth", "faithbench", "latency"),
+        choices=(
+            "ragtruth",
+            "ragtruth_e2e",
+            "faithbench",
+            "answerability",
+            "latency",
+        ),
     )
     eval_cmd.add_argument(
         "--data",

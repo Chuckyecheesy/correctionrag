@@ -45,6 +45,12 @@ RAGTRUTH_TARGETS: tuple[Target, ...] = (
     Target("hallucination_recall", 0.80, 0.70, "min"),
     Target("true_claim_acceptance", 0.75, 0.60, "min"),
 )
+RAGTRUTH_E2E_TARGETS: tuple[Target, ...] = (
+    Target("ucr", 0.02, 0.05, "max"),
+)
+ANSWERABILITY_TARGETS: tuple[Target, ...] = (
+    Target("over_refusal", 0.10, 0.20, "max"),
+)
 FAITHBENCH_TARGETS: tuple[Target, ...] = (
     Target("kappa", 0.60, 0.40, "min"),
 )

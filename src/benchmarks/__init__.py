@@ -10,10 +10,24 @@ re-exported here and listed in ``__all__``.
 
 from __future__ import annotations
 
+from benchmarks.answer import build_answerer
 from benchmarks.convert import (
     convert_faithbench,
     convert_ragtruth,
     write_jsonl,
+)
+from benchmarks.e2e import (
+    AnswerabilityMetrics,
+    AnswerabilityRecord,
+    Answerer,
+    AnswerResult,
+    AuditedClaim,
+    RAGTruthE2EMetrics,
+    RAGTruthE2ERecord,
+    evaluate_answerability,
+    evaluate_ragtruth_e2e,
+    load_answerability,
+    load_ragtruth_e2e,
 )
 from benchmarks.faithbench import (
     FaithBenchMetrics,
@@ -38,24 +52,36 @@ from benchmarks.runner import run_eval
 from benchmarks.verify import build_claim_verifier
 
 __all__ = [
+    "AnswerResult",
+    "AnswerabilityMetrics",
+    "AnswerabilityRecord",
+    "Answerer",
+    "AuditedClaim",
     "FaithBenchMetrics",
     "FaithBenchRecord",
     "LatencyMetrics",
+    "RAGTruthE2EMetrics",
+    "RAGTruthE2ERecord",
     "RAGTruthMetrics",
     "RAGTruthRecord",
     "RAGTruthSpan",
     "Target",
     "Verifier",
     "assess_targets",
+    "build_answerer",
     "build_claim_verifier",
     "cohen_kappa",
     "convert_faithbench",
     "convert_ragtruth",
+    "evaluate_answerability",
     "evaluate_faithbench",
     "evaluate_ragtruth",
+    "evaluate_ragtruth_e2e",
     "format_report",
+    "load_answerability",
     "load_faithbench",
     "load_ragtruth",
+    "load_ragtruth_e2e",
     "measure_gate_a_latency",
     "normalize_context",
     "percentile",
