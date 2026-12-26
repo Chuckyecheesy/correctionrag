@@ -16,8 +16,28 @@ from models import AtomicClaim, StrictModel
 
 T = TypeVar("T", bound=StrictModel)
 
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_SPLIT = re.compile(r"[.!?][\"'\u201d\u2019)\]]*(?=\s|$)")
 _WORD = re.compile(r"[a-z0-9%$.,]+")
+_ABBREVIATIONS = frozenset(
+    {
+        "mr", "mrs", "ms", "dr", "jr", "sr", "st", "vs", "etc", "inc", "ltd",
+        "co", "no", "gen", "col", "lt", "sgt", "capt", "prof", "rev",
+    }
+)
+_PREFIX_ABBREVIATIONS = frozenset(
+    {"mr", "mrs", "ms", "dr", "st", "no", "gen", "col", "lt", "sgt", "capt", "prof", "rev"}
+)
+# Common words that begin a new sentence, so initials before them still split.
+_SENTENCE_STARTERS = frozenset(
+    {
+        "a", "according", "after", "also", "an", "and", "another", "as", "at",
+        "based", "before", "both", "but", "despite", "during", "following", "for",
+        "he", "her", "here", "his", "however", "in", "it", "its", "many", "meanwhile",
+        "moreover", "most", "no", "none", "on", "one", "or", "other", "she", "some",
+        "such", "that", "the", "their", "then", "there", "these", "they", "this", "those",
+        "thus", "two", "when", "while",
+    }
+)
 
 
 class Verifier(Protocol):
@@ -66,8 +86,41 @@ def sample_records(records: Sequence[T], limit: int | None, seed: int) -> list[T
     return [records[index] for index in indices]
 
 
+def _initial_continuation(prefix: str, next_word: str) -> bool:
+    """True when a dotted token before a period is an abbreviation, not a sentence end."""
+    token = prefix.rsplit(None, 1)[-1][:-1]
+    if token.casefold() in _PREFIX_ABBREVIATIONS:
+        return True
+    if next_word.casefold() in _SENTENCE_STARTERS:
+        return False
+    if token.casefold() in _ABBREVIATIONS:
+        return True
+    return re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", token) is not None
+
+
 def split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in _SENTENCE_SPLIT.split(text.strip()) if part.strip()]
+    """Split on sentence punctuation, keeping initials and titles with the sentence."""
+    stripped = text.strip()
+    sentences: list[str] = []
+    start = 0
+    for match in _SENTENCE_SPLIT.finditer(stripped):
+        end = match.end()
+        prefix = stripped[start:end]
+        rest = stripped[end:].lstrip()
+        next_word = rest.split(None, 1)[0] if rest else ""
+        punct_end = match.start() + 1
+        if stripped[match.start()] == "." and _initial_continuation(
+            stripped[start:punct_end], next_word
+        ):
+            continue
+        piece = prefix.strip()
+        if piece:
+            sentences.append(piece)
+        start = end
+    tail = stripped[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return sentences
 
 
 def _words(text: str) -> set[str]:
@@ -104,24 +157,42 @@ def best_sentence(context: str, target: str) -> str:
 
 
 def best_sentence_window(
-    context: str, target: str, max_chars: int = MAX_QUOTE_CHARS
+    context: str,
+    target: str,
+    max_chars: int = MAX_QUOTE_CHARS,
+    max_sentences: int = 2,
 ) -> str | None:
-    """Best sentence plus the higher-overlap adjacent sentence, within ``max_chars``.
+    """Best contiguous span of up to ``max_sentences`` sentences within ``max_chars``.
 
-    Returns None when there is no adjacent sentence or the pair is too long.
-    Ties pick the earlier adjacent sentence.
+    The span with the most target-word overlap wins; exact containment wins first.
+    Ties pick the span whose sentences cover more target words, then the shorter
+    span, then the earlier one. Returns None when no span of two or more sentences
+    fits within ``max_chars``.
     """
     sentences = split_sentences(context)
     if len(sentences) < 2:
         return None
-    scores, raw = _sentence_scores(sentences, target)
-    best_index = max(range(len(sentences)), key=lambda index: (scores[index], -index))
-    neighbours = [
-        index
-        for index in (best_index - 1, best_index + 1)
-        if 0 <= index < len(sentences)
-    ]
-    adjacent = max(neighbours, key=lambda index: (raw[index], -index))
-    first, second = sorted((best_index, adjacent))
-    window = f"{sentences[first]} {sentences[second]}"
-    return window if len(window) <= max_chars else None
+    _, raw = _sentence_scores(sentences, target)
+    target_words = _words(target)
+    target_norm = " ".join(target.casefold().split())
+
+    best: tuple[float, float, int, int, str] | None = None
+    for first in range(len(sentences)):
+        for last in range(first + 2, min(len(sentences), first + max_sentences) + 1):
+            span = " ".join(sentences[first:last])
+            if len(span) > max_chars:
+                break
+            if target_words:
+                score = len(target_words & _words(span)) / len(target_words)
+            else:
+                score = 0.0
+            span_norm = " ".join(span.casefold().split())
+            if target_norm and target_norm in span_norm:
+                score = 2.0
+            extra = sum(raw[first:last])
+            key = (score, extra, -(last - first), -first, span)
+            if best is None or key > best:
+                best = key
+    if best is None:
+        return None
+    return best[4]

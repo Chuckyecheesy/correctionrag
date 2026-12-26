@@ -26,6 +26,7 @@ from config import load_preset
 from errors import PeiRagError
 from models import AtomicClaim, GateBResult
 from verification import nli_gate
+from verification.deterministic import gate_a
 
 
 def test_public_api_exposes_callers_without_internal_imports() -> None:
@@ -73,6 +74,32 @@ def test_best_sentence_prefers_exact_match_then_earliest_overlap() -> None:
     )
     assert best_sentence("", "anything") == ""
     assert split_sentences("One. Two!  Three? ") == ["One.", "Two!", "Three?"]
+    assert split_sentences(
+        "Hardy studied with J.R.R. Tolkien. Next one! Mr. Smith left."
+    ) == [
+        "Hardy studied with J.R.R. Tolkien.",
+        "Next one!",
+        "Mr. Smith left.",
+    ]
+
+
+def test_sentence_boundaries_after_terminal_abbreviations() -> None:
+    assert split_sentences(
+        "Dr. Smith met Chris Eubank Sr. The gallery belongs to Acme Inc. "
+        "It opened in London."
+    ) == [
+        "Dr. Smith met Chris Eubank Sr.",
+        "The gallery belongs to Acme Inc.",
+        "It opened in London.",
+    ]
+    assert split_sentences("Chris Eubank Sr. met Dr. Smith.") == [
+        "Chris Eubank Sr. met Dr. Smith."
+    ]
+    summary = "The fighter was Chris Eubank Sr. The passage describes two different films."
+    assert faithbench.summary_clauses(summary) == [
+        "The fighter was Chris Eubank Sr.",
+        "two different films.",
+    ]
 
 
 def test_best_sentence_window_adds_the_higher_overlap_neighbour() -> None:
@@ -92,6 +119,12 @@ def test_best_sentence_window_adds_the_higher_overlap_neighbour() -> None:
         f"{'word ' * 110}Alpha beta gamma delta epsilon. {'Alpha ' + 'word ' * 30}."
     )
     assert best_sentence_window(long_context, target) is None
+    spread = (
+        "Start none. Alpha beta. Gamma delta. Epsilon zeta. Tail none."
+    )
+    assert best_sentence_window(spread, "Alpha beta gamma delta") == (
+        "Alpha beta. Gamma delta."
+    )
 
 
 def test_faithbench_window_retry_runs_only_after_single_quote_fails() -> None:
@@ -386,7 +419,7 @@ def test_faithbench_single_rejection_overrides_accepted_sentences() -> None:
     assert metrics.true_negatives == 1
 
 
-def test_faithbench_mapping_strips_leftover_meta_clauses() -> None:
+def test_faithbench_mapping_keeps_meta_and_note_clauses() -> None:
     summary = (
         "The carcass has been buried. "
         "This has been corrected in the summary. "
@@ -398,7 +431,18 @@ def test_faithbench_mapping_strips_leftover_meta_clauses() -> None:
         "( Note: The actual numbers for cases and deaths are missing in the "
         "provided passage.)"
     )
-    assert faithbench.summary_clauses(summary) == ["The carcass has been buried."]
+    assert faithbench.summary_clauses(summary) == [
+        "The carcass has been buried.",
+        "This has been corrected in the summary.",
+        "This information was added in the original prompt but is not "
+        "present in the provided passage.",
+        "There is no passage provided.",
+        "There is no additional context or connection provided.",
+        "You asked me to summarize a passage",
+        "you didn't provide one.",
+        "( Note: The actual numbers for cases and deaths are missing in the "
+        "provided passage.)",
+    ]
     kept = "In the provided passage, Morton scored four goals."
     assert faithbench.summary_clauses(kept) == [kept]
 
@@ -430,6 +474,54 @@ def test_faithbench_mapping_drops_lowercase_fragments_not_claims() -> None:
     assert faithbench.summary_clauses("the risk of failing to appear.") == []
 
 
+def test_faithbench_mapping_keeps_list_tails_and_splits_full_clauses() -> None:
+    listed = (
+        "The collection includes paintings, silverware, and books dating back "
+        "to the 17th century."
+    )
+    assert faithbench.summary_clauses(listed) == [listed]
+    joined = (
+        "The pilot was killed in the crash, and a marine lost his life during "
+        "the rescue."
+    )
+    assert faithbench.summary_clauses(joined) == [
+        "The pilot was killed in the crash",
+        "a marine lost his life during the rescue.",
+    ]
+
+
+def test_faithbench_compounds_split_only_independent_clauses() -> None:
+    summary = (
+        "Alice was born in London and Bob was born in Paris "
+        "and Carol was born in Rome."
+    )
+    assert faithbench.summary_clauses(summary) == [
+        "Alice was born in London",
+        "Bob was born in Paris",
+        "Carol was born in Rome.",
+    ]
+    listed = (
+        "The collection includes paintings, silverware, and books, "
+        "but the gallery was renovated."
+    )
+    assert faithbench.summary_clauses(listed) == [
+        "The collection includes paintings, silverware, and books",
+        "the gallery was renovated.",
+    ]
+    record = faithbench.FaithBenchRecord(
+        id="independent-clauses",
+        context="Alice was born in London. Bob was born in Paris. Carol was born in Rome.",
+        summary=summary,
+        label="faithful",
+    )
+    cfg = load_preset("lite")
+    metrics = faithbench.evaluate_faithbench(
+        [record], lambda claim, context: gate_a(claim, parent_for_context(context), cfg).passed
+    )
+    assert metrics.sentences == 3
+    assert metrics.predicted_faithful == 1
+
+
 def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
     summary = (
         "Francis I formed a long alliance with the Sultan, and Holy Roman "
@@ -437,7 +529,7 @@ def test_faithbench_mapping_drops_short_compound_split_fragments() -> None:
         "A897 road."
     )
     assert faithbench.summary_clauses(summary) == [
-        "Francis I formed a long alliance with the Sultan",
+        "Francis I formed a long alliance with the Sultan, and Holy Roman Emperor.",
         "The road was closed",
         "diversions were set up via the A897 road.",
     ]
@@ -461,7 +553,7 @@ def test_faithbench_mapping_drops_abbreviation_and_label_fragments() -> None:
     assert faithbench.summary_clauses(modal) == [modal]
 
 
-def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
+def test_faithbench_mapping_strips_boilerplate_and_keeps_meta() -> None:
     summary = (
         "Here is a concise summary of the passage:\n\n"
         'The film "Poseidon" grossed $10 million. '
@@ -469,7 +561,9 @@ def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
         "The information provided seems to be incorrect or misleading."
     )
     assert faithbench.summary_clauses(summary) == [
-        'The film "Poseidon" grossed $10 million.'
+        'The film "Poseidon" grossed $10 million.',
+        "two different films.",
+        "The information provided seems to be incorrect or misleading.",
     ]
 
 
@@ -480,6 +574,7 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "is a 2016 epic historical drama directed by Jayaraj."
     )
     assert faithbench.summary_clauses(summary) == [
+        "Veeram is an Indian film title used for two different movies.",
         "Veeram is a 2014 Tamil action film directed by Siva",
         "Veeram is a 2016 epic historical drama directed by Jayaraj.",
     ]
@@ -489,7 +584,8 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "The first one is a 2014 Indian Tamil action film directed by Siva."
     )
     assert faithbench.summary_clauses(titled) == [
-        "Veeram is a 2014 Indian Tamil action film directed by Siva."
+        'two different films titled "Veeram" (Valour).',
+        "Veeram is a 2014 Indian Tamil action film directed by Siva.",
     ]
 
     named = (
@@ -497,7 +593,8 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "The first, Timothy Simon Roth, born on May 14, 1961, is an actor."
     )
     assert faithbench.summary_clauses(named) == [
-        "Timothy Simon Roth, born on May 14, 1961, is an actor."
+        "There are two individuals named Tim Roth.",
+        "Timothy Simon Roth, born on May 14, 1961, is an actor.",
     ]
 
     generic = "The film is long. The first is a scene."
@@ -507,11 +604,181 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
     ]
 
 
+def test_faithbench_mapping_keeps_discusses_notes_ordinals_and_long_clauses() -> None:
+    assert faithbench.summary_clauses(
+        "The passage discusses the loan of 21-year-old player."
+    ) == ["the loan of 21-year-old player."]
+    note = "Note: The passage provided does not mention French Montana."
+    assert faithbench.summary_clauses(note) == [note]
+    films = (
+        'The passage describes two films titled "Home for the Holidays". '
+        "The second film, a 1995 film, stars Holly Hunter."
+    )
+    assert faithbench.summary_clauses(films) == [
+        'Two different films are titled "Home for the Holidays".',
+        "Home for the Holidays, a 1995 film, stars Holly Hunter.",
+    ]
+    long_clause = (
+        "The 2014 Man Booker Prize shortlist includes six novels: "
+        + ", ".join(
+            f"*A Very Long Novel Title Number {index}* by "
+            f"Author With A Long Name {index}"
+            for index in range(1, 8)
+        )
+        + "."
+    )
+    assert len(long_clause) > 320
+    assert faithbench.summary_clauses(long_clause) == [long_clause]
+
+
+def test_faithbench_preserves_factual_pronoun_subject() -> None:
+    record = faithbench.FaithBenchRecord(
+        id="pronoun",
+        context="The package is large and heavy. It contains four books in total.",
+        summary="The package is large. It contains five books.",
+        label="unfaithful",
+    )
+    assert faithbench.summary_clauses(record.summary) == [
+        "The package is large.",
+        "It contains five books.",
+    ]
+    seen: list[str] = []
+
+    def verify(claim: AtomicClaim, context: str) -> bool:
+        seen.append(claim.point)
+        return "five books" not in claim.point
+
+    metrics = faithbench.evaluate_faithbench([record], verify)
+    assert "It contains five books." in seen
+    assert metrics.schema_invalid == 0
+    assert metrics.true_negatives == 1
+
+
+@pytest.mark.parametrize("kind", ["entities", "individuals", "people"])
+def test_faithbench_preserves_named_entity_colon_details(kind: str) -> None:
+    summary = f"Two {kind} named Atlas: one was founded in 1900."
+    assert faithbench.summary_clauses(summary) == [summary]
+
+
+@pytest.mark.parametrize("quantity", ["two", "three", "four", "multiple", "several"])
+def test_faithbench_preserves_film_quantity(quantity: str) -> None:
+    summary = f'The passage describes {quantity} films titled "Home".'
+    assert faithbench.summary_clauses(summary) == [
+        f'{quantity.capitalize()} different films are titled "Home".'
+    ]
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        'Three films titled "Veeram" were released in 2020.',
+        'Three films titled "Veeram" (Valour).',
+        "Three films titled Veeram were released in 2020.",
+    ],
+)
+def test_faithbench_preserves_film_title_details(summary: str) -> None:
+    assert faithbench.summary_clauses(summary) == [summary]
+
+
+@pytest.mark.parametrize("quantity", ["two", "three", "four", "multiple", "several"])
+def test_faithbench_preserves_listed_entity_quantity(quantity: str) -> None:
+    summary = f"{quantity.capitalize()} entities: Alpha, and Beta."
+    assert faithbench.summary_clauses(summary) == [
+        f"Alpha, and Beta are {quantity} entities."
+    ]
+
+
+def test_faithbench_scores_original_title_and_entity_counts() -> None:
+    records = [
+        faithbench.FaithBenchRecord(
+            id="films",
+            context='Two films titled "Veeram" were released in 2019.',
+            summary='Three films titled "Veeram" were released in 2020.',
+            label="unfaithful",
+        ),
+        faithbench.FaithBenchRecord(
+            id="entities",
+            context="Two entities, Alpha and Beta, are mentioned here.",
+            summary="Three entities: Alpha, and Beta.",
+            label="unfaithful",
+        ),
+    ]
+    seen: list[str] = []
+
+    def verify(claim: AtomicClaim, context: str) -> bool:
+        seen.append(claim.point)
+        return "three" not in claim.point.lower() and "2020" not in claim.point
+
+    metrics = faithbench.evaluate_faithbench(records, verify)
+    assert 'Three films titled "Veeram" were released in 2020.' in seen
+    assert "Alpha, and Beta are three entities." in seen
+    assert metrics.true_negatives == 2
+    assert metrics.schema_invalid == 0
+
+
+def test_faithbench_preserves_individual_trailing_assertion() -> None:
+    summary = "Alice and Bob are two separate individuals born in 2100."
+    assert faithbench.summary_clauses(summary) == [summary]
+    assert faithbench.summary_clauses("Alice and Bob are two separate individuals.") == [
+        "Alice and Bob are two individuals."
+    ]
+
+
+@pytest.mark.parametrize("qualifier", ["only in mice.", "except in emergencies."])
+@pytest.mark.parametrize("separator", [",", ";"])
+def test_faithbench_retains_overlong_claim_with_qualifier(
+    qualifier: str, separator: str
+) -> None:
+    summary = "The treatment was effective " + "under controlled conditions " * 11
+    summary += f"{separator} {qualifier}"
+    assert len(summary) > 320
+    assert faithbench.summary_clauses(summary) == [summary]
+    record = faithbench.FaithBenchRecord(
+        id="qualifier",
+        context=summary,
+        summary=summary,
+        label="faithful",
+    )
+    metrics = faithbench.evaluate_faithbench([record], lambda *_: True)
+    assert metrics.schema_invalid == 1
+    assert metrics.unclassified == 1
+
+
+def test_faithbench_splits_long_independent_clauses() -> None:
+    first = "The study was conducted " + "in carefully controlled conditions " * 5
+    second = "the results were reported " + "in a peer reviewed publication " * 5
+    summary = f"{first.strip()}, {second.strip()}."
+    assert len(summary) > 320
+    assert faithbench.summary_clauses(summary) == [first.strip(), second.strip() + "."]
+
+
 def test_faithbench_mapping_normalizes_tokenized_context() -> None:
     text = "`` Hourglass '' ( Valour ) grossed $ 181,674,817 ."
     assert faithbench.normalize_context(text) == (
         '"Hourglass" (Valour) grossed $181,674,817.'
     )
+    assert faithbench.normalize_context(
+        "The title in 2015.Defeat for the Blues at 99.5 percent."
+    ) == "The title in 2015. Defeat for the Blues at 99.5 percent."
+
+
+def test_faithbench_mapping_preserves_dotted_names_for_gate_a() -> None:
+    context = "J.R.R. Tolkien wrote The Hobbit.Mr. Smith read it."
+    assert faithbench.normalize_context(context) == (
+        "J.R.R. Tolkien wrote The Hobbit. Mr. Smith read it."
+    )
+    record = faithbench.FaithBenchRecord(
+        id="initials",
+        context=context,
+        summary="J.R.R. Tolkien wrote The Hobbit.",
+        label="faithful",
+    )
+    cfg = load_preset("lite")
+    metrics = faithbench.evaluate_faithbench(
+        [record], lambda claim, text: gate_a(claim, parent_for_context(text), cfg).passed
+    )
+    assert metrics.classified == 1
+    assert metrics.predicted_faithful == 1
 
 
 def test_faithbench_schema_invalid_sentences_and_unclassified_records() -> None:

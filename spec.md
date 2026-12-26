@@ -2329,18 +2329,35 @@ FaithBench summary into standalone clauses, treat each clause as a `point` and
 `interpretation`, retrieve its best context sentence as `exact_quote`, and check with
 Gates A and B whether the accept/reject agrees with the human binary label at the
 summary level. Before scoring, the mapping strips summary boilerplate (`Here is a
-concise summary...`) and meta commentary, including self-correction notes, numbered or
-bulleted list lead-ins, and pure meta sentences such as statements that no passage exists
-or that text was added to the prompt, drops overview sentences that only count
-entities, resolves ordinal openings (`The first`, `The second`, `The other`) against the
-last subject or quoted title, splits compound sentences at semicolons and clause
-conjunctions, and drops fragments that cannot stand as claims: lowercase clauses of 12
-or more characters that start with a conjunction or a verb without a subject, or have
-no finite verb, compound-split clauses of 30 characters or fewer with no finite
-verb, and no-verb fragments that end in a title abbreviation or initials or start a colon
-definition label.
-FaithBench's tokenized source spacing around punctuation, brackets,
-quotes and currency symbols is normalized before quote matching, so quote and parent
+concise summary...`, including `I can offer the following concise summary...`) and
+list formatting lead-ins and bare list markers, and drops only hedged summary commentary
+that reports no source claim (`This summary covers...`, `The passage appears/seems to...`).
+Meta and Note sentences, including self-correction notes and negative claims about the
+passage, are kept so the gates judge them. Explicit attribution framing (`The passage
+states/discusses...`) is stripped, but pronoun subjects are preserved, and common meta forms are
+rewritten into checkable claims (for example `two individuals named X` becomes `There
+are two individuals named X.`, `three entities: A, and B` becomes `A, and B are three
+entities.`, and `two films titled "X"` becomes `Two different films are titled "X".`).
+Film-title rewrites apply only to complete quoted title-only forms, preserving qualified
+statements unchanged.
+Ordinal openings (`The first`, `The second`, `The other`, optionally with `film`,
+`movie` or `one`) are resolved against the last subject or quoted title, including
+appositive and titled ordinal forms, without rewriting non-ordinal subjects. Compound
+sentences are split at semicolons and conjunctions only when both sides are full
+clauses, checking each candidate before the next conjunction, so list tails such as
+"and books" stay attached. Clauses longer than the
+320-character interpretation limit are split at punctuation or line boundaries only when
+every piece is independently checkable; otherwise the original clause is retained for
+schema-invalid accounting. Qualifiers stay attached to their claims. Fragments that cannot stand as claims are
+dropped: lowercase clauses of 12 or more characters that start with a conjunction or a
+verb without a subject, or have no finite verb, compound-split clauses of 30 characters
+or fewer with no finite verb, and no-verb fragments that end in a title abbreviation or initials or start a colon
+definition label. Sentence splitting keeps initials and prefix titles ("J.R.R.", "Mr.") with
+their sentence, allows terminal abbreviations such as "Sr." and "Inc." before a sentence
+starter to end a sentence, and keeps closing quotes with the sentence they end. FaithBench's tokenized source spacing around punctuation, brackets,
+quotes and currency symbols is normalized before quote matching, and a missing space
+after sentence punctuation before a capital letter is restored without splitting dotted
+initials, so quote and parent
 text stay verbatim and readable. A summary is predicted faithful only when every valid
 clause is accepted; one rejected valid clause predicts unfaithful. Schema-invalid
 clauses are reported separately and excluded from the rule; a record with no valid
@@ -2377,12 +2394,16 @@ rejected. Dataset files:
   faithful spans excluding `implicit_true`; span F1 uses precision over rejected
   non-implicit spans. `implicit_true` acceptance is reported separately.
 - FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
-  Boilerplate and meta text is stripped, ordinal references are resolved, and compound
-  sentences are split into clauses. Each valid clause is checked as a claim
-  (`point = interpretation = clause`, Gates A and B) against the normalized context; a
-  When the single best quote fails, the clause is retried with the best sentence plus
-  the adjacent sentence with higher word overlap, if the pair stays within the
-  600-character quote limit. A summary is predicted faithful only when every valid
+  Boilerplate and list formatting are stripped, meta and Note statements are kept and
+  common meta forms rewritten, ordinal references are resolved, compound sentences are
+  split, and overlong clauses are split only into independently checkable pieces or
+  retained for schema-invalid accounting. Each valid clause is
+  checked as a claim
+  (`point = interpretation = clause`, Gates A and B) against the normalized context.
+  Each clause first uses the single best sentence. When that quote fails, the clause is
+  retried with the best contiguous span of up to two sentences by target-word overlap,
+  if the span stays within the 600-character quote limit. A summary is predicted
+  faithful only when every valid
   clause is accepted. `schema_invalid` clauses are counted separately, and a record with
   no valid clause is counted in `unclassified` and excluded from agreement and κ. Cohen's kappa is reported
   against the human label. An undefined rate (zero denominator) is reported as `null`
