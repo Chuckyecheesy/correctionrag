@@ -179,7 +179,9 @@ Rules for tests:
   interpretation that repeats the point instead of building on it (the "so what"); Gate C
   rejects an attribution opener ("The report states ..."), a trailing attribution ("as the
   evidence states"), or a copied point deterministically before any critic call. A Gate B
-  packet names any `MODALITY_TERMS` the point dropped from the quote.
+  packet names any `MODALITY_TERMS` the point dropped from the quote. For a rule or
+  requirement point, the interpretation states what the rule means in practice. A retry
+  that repairs an interpretation keeps the point and quote unchanged.
 - Evidence is always fenced `<<<EVIDENCE ...>>>`/`<<<END ...>>>` and declared to be data.
   Any new prompt that embeds corpus text must do the same.
 - Failure triage is retrieval-first (spec §12.5). When Evidence (Gate A or B) fails while
