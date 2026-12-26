@@ -252,25 +252,17 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
     text = clause
     named = re.match(
         r"^(two|three|four|multiple|several)\s+"
-        r"(?:(?:separate|different|unrelated)\s+)?entities named\s+"
+        r"(?:(?:separate|different|unrelated)\s+)?"
+        r"(entities|individuals|people)\s+named\s+"
         r'"?([^":\n]+?)"?$',
-        text,
+        clause,
         re.IGNORECASE,
     )
     if named:
-        name = named.group(2).strip().rstrip(".")
-        return f"There are {named.group(1).lower()} entities named {name}."
-    people = re.match(
-        r"^(two|three|four|multiple|several)\s+"
-        r"(?:(?:separate|different|unrelated)\s+)?"
-        r"(?:individuals|people) named\s+"
-        r'"?([^":\n]+?)"?$',
-        text,
-        re.IGNORECASE,
-    )
-    if people:
-        name = people.group(2).strip().rstrip(".")
-        return f"There are {people.group(1).lower()} individuals named {name}."
+        count, kind = named.group(1).lower(), named.group(2).lower()
+        kind = "entities" if kind == "entities" else "individuals"
+        name = named.group(3).strip().rstrip(".")
+        return f"There are {count} {kind} named {name}."
     films = re.fullmatch(
         r"^(two|three|four|multiple|several)\s+"
         r'(?:(?:different|separate)\s+)?(?:films|movies)\s+titled\s+"([^"\n]+)"\.?',
@@ -282,42 +274,26 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
             f'{films.group(1).capitalize()} different films are titled '
             f'"{films.group(2).strip()}".'
         )
-    listed = re.match(
+    grouped = re.match(
         r"^(two|three|four|multiple|several)\s+"
-        r"(?:(?:separate|different|unrelated)\s+)?entities:\s*(.+)$",
-        text,
+        r"(?:(?:separate|different|unrelated)\s+)?"
+        r"(entities|individuals|people):\s*(.+)$",
+        clause,
         re.IGNORECASE,
     )
-    if listed:
-        content = listed.group(2).strip().rstrip(".")
-        pair = re.match(r"^(.+),\s+and\s+(.+)$", content)
-        if pair:
-            return (
-                f"{pair.group(1)}, and {pair.group(2)} are "
-                f"{listed.group(1).lower()} entities."
-            )
-    indiv = re.match(
-        r"^(two|three|four|multiple|several)\s+"
-        r"(?:(?:separate|different)\s+)?(?:individuals|people):\s*(.+)$",
-        text,
-        re.IGNORECASE,
-    )
-    if indiv:
-        content = indiv.group(2).strip().rstrip(".")
-        return f"{content} are {indiv.group(1).lower()} individuals."
+    if grouped:
+        count, kind = grouped.group(1).lower(), grouped.group(2).lower()
+        content = grouped.group(3).strip().rstrip(".")
+        if kind == "entities":
+            if re.search(r",\s+and\s+", content):
+                return f"{content} are {count} entities."
+        else:
+            return f"{content} are {count} individuals."
     separated = re.match(
         r"^(.+?)\s+are two separate individuals\.?$", text, re.IGNORECASE
     )
     if separated:
         return f"{separated.group(1)} are two individuals."
-    info = re.match(
-        r"^(?:biographical |basic )?information about ([A-Z][^,]+), "
-        r"((?:an?|the) .+)$",
-        text,
-        re.IGNORECASE,
-    )
-    if info:
-        return f"{info.group(1)} is {info.group(2)}"
     if topic:
         titled = re.match(
             r'^the (?:first|second|other) film titled\s+"?[^"]+"?\s+'
@@ -327,14 +303,6 @@ def _rewrite_meta_clause(clause: str, topic: str | None) -> str:
         )
         if titled:
             return f"{topic} is a {titled.group(1)} film starring {titled.group(2)}"
-        ordinal = re.match(
-            r"^the (?:first|second|other)(?:\s+(?:film|movie|one|individual|person|"
-            r"work|entity))?\s+(is|was)\s+(.+)$",
-            text,
-            re.IGNORECASE,
-        )
-        if ordinal:
-            return f"{topic} {ordinal.group(1).lower()} {ordinal.group(2)}"
         appositive = re.match(
             r"^the (?:first|second|other)(?:\s+(?:film|movie))?,\s+(.+)$",
             text,

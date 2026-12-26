@@ -2340,9 +2340,10 @@ are two individuals named X.`, `three entities: A, and B` becomes `A, and B are 
 entities.`, and `two films titled "X"` becomes `Two different films are titled "X".`).
 Film-title rewrites apply only to complete quoted title-only forms, preserving qualified
 statements unchanged.
-Ordinal openings (`The first`, `The second`, `The other`, optionally with `film`,
-`movie` or `one`) are resolved against the last subject or quoted title, including
-appositive and titled ordinal forms, without rewriting non-ordinal subjects. Compound
+Ordinal openings (`The first`, `The second`, `The other`, optionally `one`) are resolved
+against the last subject; appositive forms (`The first, ...` or `The second film, ...`)
+and titled forms (`The second film titled X is from ... and stars ...`) use the last
+quoted title. Non-ordinal subjects are not rewritten. Compound
 sentences are split at semicolons and conjunctions only when both sides are full
 clauses, checking each candidate before the next conjunction, so list tails such as
 "and books" stay attached. Clauses longer than the
