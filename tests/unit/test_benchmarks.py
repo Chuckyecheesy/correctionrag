@@ -399,7 +399,7 @@ def test_faithbench_single_rejection_overrides_accepted_sentences() -> None:
     assert metrics.true_negatives == 1
 
 
-def test_faithbench_mapping_strips_leftover_meta_clauses() -> None:
+def test_faithbench_mapping_keeps_meta_and_note_clauses() -> None:
     summary = (
         "The carcass has been buried. "
         "This has been corrected in the summary. "
@@ -411,7 +411,18 @@ def test_faithbench_mapping_strips_leftover_meta_clauses() -> None:
         "( Note: The actual numbers for cases and deaths are missing in the "
         "provided passage.)"
     )
-    assert faithbench.summary_clauses(summary) == ["The carcass has been buried."]
+    assert faithbench.summary_clauses(summary) == [
+        "The carcass has been buried.",
+        "This has been corrected in the summary.",
+        "This information was added in the original prompt but is not "
+        "present in the provided passage.",
+        "There is no passage provided.",
+        "There is no additional context or connection provided.",
+        "You asked me to summarize a passage",
+        "you didn't provide one.",
+        "( Note: The actual numbers for cases and deaths are missing in the "
+        "provided passage.)",
+    ]
     kept = "In the provided passage, Morton scored four goals."
     assert faithbench.summary_clauses(kept) == [kept]
 
@@ -490,7 +501,7 @@ def test_faithbench_mapping_drops_abbreviation_and_label_fragments() -> None:
     assert faithbench.summary_clauses(modal) == [modal]
 
 
-def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
+def test_faithbench_mapping_strips_boilerplate_and_keeps_meta() -> None:
     summary = (
         "Here is a concise summary of the passage:\n\n"
         'The film "Poseidon" grossed $10 million. '
@@ -498,7 +509,9 @@ def test_faithbench_mapping_strips_boilerplate_and_meta() -> None:
         "The information provided seems to be incorrect or misleading."
     )
     assert faithbench.summary_clauses(summary) == [
-        'The film "Poseidon" grossed $10 million.'
+        'The film "Poseidon" grossed $10 million.',
+        "two different films.",
+        "The information provided seems to be incorrect or misleading.",
     ]
 
 
@@ -509,6 +522,7 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "is a 2016 epic historical drama directed by Jayaraj."
     )
     assert faithbench.summary_clauses(summary) == [
+        "Veeram is an Indian film title used for two different movies.",
         "Veeram is a 2014 Tamil action film directed by Siva",
         "Veeram is a 2016 epic historical drama directed by Jayaraj.",
     ]
@@ -518,7 +532,8 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "The first one is a 2014 Indian Tamil action film directed by Siva."
     )
     assert faithbench.summary_clauses(titled) == [
-        "Veeram is a 2014 Indian Tamil action film directed by Siva."
+        'Two different films are titled "Veeram".',
+        "Veeram is a 2014 Indian Tamil action film directed by Siva.",
     ]
 
     named = (
@@ -526,7 +541,8 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "The first, Timothy Simon Roth, born on May 14, 1961, is an actor."
     )
     assert faithbench.summary_clauses(named) == [
-        "Timothy Simon Roth, born on May 14, 1961, is an actor."
+        "There are two individuals named Tim Roth.",
+        "Timothy Simon Roth, born on May 14, 1961, is an actor.",
     ]
 
     generic = "The film is long. The first is a scene."
@@ -534,6 +550,35 @@ def test_faithbench_mapping_resolves_ordinals_and_splits_compounds() -> None:
         "The film is long.",
         "The first is a scene.",
     ]
+
+
+def test_faithbench_mapping_keeps_discusses_notes_ordinals_and_long_clauses() -> None:
+    assert faithbench.summary_clauses(
+        "The passage discusses the loan of 21-year-old player."
+    ) == ["the loan of 21-year-old player."]
+    note = "Note: The passage provided does not mention French Montana."
+    assert faithbench.summary_clauses(note) == [note]
+    films = (
+        'The passage describes two films titled "Home for the Holidays". '
+        "The second film, a 1995 film, stars Holly Hunter."
+    )
+    assert faithbench.summary_clauses(films) == [
+        'Two different films are titled "Home for the Holidays".',
+        "Home for the Holidays, a 1995 film, stars Holly Hunter.",
+    ]
+    long_clause = (
+        "The 2014 Man Booker Prize shortlist includes six novels: "
+        + ", ".join(
+            f"*A Very Long Novel Title Number {index}* by "
+            f"Author With A Long Name {index}"
+            for index in range(1, 8)
+        )
+        + "."
+    )
+    assert len(long_clause) > 320
+    pieces = faithbench.summary_clauses(long_clause)
+    assert len(pieces) > 1
+    assert all(len(piece) <= 320 for piece in pieces)
 
 
 def test_faithbench_mapping_normalizes_tokenized_context() -> None:

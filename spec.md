@@ -2329,18 +2329,28 @@ FaithBench summary into standalone clauses, treat each clause as a `point` and
 `interpretation`, retrieve its best context sentence as `exact_quote`, and check with
 Gates A and B whether the accept/reject agrees with the human binary label at the
 summary level. Before scoring, the mapping strips summary boilerplate (`Here is a
-concise summary...`) and meta commentary, including self-correction notes, numbered or
-bulleted list lead-ins, and pure meta sentences such as statements that no passage exists
-or that text was added to the prompt, drops overview sentences that only count
-entities, resolves ordinal openings (`The first`, `The second`, `The other`) against the
-last subject or quoted title, splits compound sentences at semicolons and at a
-conjunction only when both sides are full clauses, so list tails such as "and books"
-stay attached, and drops fragments that cannot stand as claims: lowercase clauses of 12
-or more characters that start with a conjunction or a verb without a subject, or have
-no finite verb, compound-split clauses of 30 characters or fewer with no finite
-verb, and no-verb fragments that end in a title abbreviation or initials or start a colon
+concise summary...`, including `I can offer the following concise summary...`) and
+list formatting lead-ins and bare list markers, and drops only hedged summary commentary
+that reports no source claim (`This summary covers...`, `The passage appears/seems to...`).
+Meta and Note sentences, including self-correction notes and negative claims about the
+passage, are kept so the gates judge them. Attribution framing (`The passage
+states/discusses...`, `It also mentions...`) is stripped, and common meta forms are
+rewritten into checkable claims (for example `two individuals named X` becomes `There
+are two individuals named X.`, `two entities: A and B` becomes `A and B are both
+mentioned.`, and `two films titled X` becomes `Two different films are titled X.`).
+Ordinal openings (`The first`, `The second`, `The other`, optionally with `film`,
+`movie` or `one`) are resolved against the last subject or quoted title, including
+appositive and titled ordinal forms, without rewriting non-ordinal subjects. Compound
+sentences are split at semicolons and at a conjunction only when both sides are full
+clauses, so list tails such as "and books" stay attached. Clauses longer than the
+320-character interpretation limit are split at bullet lines and safe punctuation or
+word boundaries into schema-valid pieces. Fragments that cannot stand as claims are
+dropped: lowercase clauses of 12 or more characters that start with a conjunction or a
+verb without a subject, or have no finite verb, compound-split clauses of 30 characters
+or fewer with no finite verb, piece continuations that are fragments after a long-clause
+split, and no-verb fragments that end in a title abbreviation or initials or start a colon
 definition label. Sentence splitting keeps initials and titles ("J.R.R.", "Mr.") with
-their sentence. FaithBench's tokenized source spacing around punctuation, brackets,
+their sentence and keeps closing quotes with the sentence they end. FaithBench's tokenized source spacing around punctuation, brackets,
 quotes and currency symbols is normalized before quote matching, and a missing space
 after sentence punctuation before a capital letter is restored, so quote and parent
 text stay verbatim and readable. A summary is predicted faithful only when every valid
@@ -2379,8 +2389,10 @@ rejected. Dataset files:
   faithful spans excluding `implicit_true`; span F1 uses precision over rejected
   non-implicit spans. `implicit_true` acceptance is reported separately.
 - FaithBench record: `id`, `context`, `summary`, `label` (`faithful` or `unfaithful`).
-  Boilerplate and meta text is stripped, ordinal references are resolved, and compound
-  sentences are split into clauses. Each valid clause is checked as a claim
+  Boilerplate and list formatting are stripped, meta and Note statements are kept and
+  common meta forms rewritten, ordinal references are resolved, compound sentences are
+  split, and overlong clauses are split into schema-valid pieces. Each valid clause is
+  checked as a claim
   (`point = interpretation = clause`, Gates A and B) against the normalized context.
   Each clause first uses the single best sentence. When that quote fails, the clause is
   retried with the best contiguous span of up to two sentences by target-word overlap,

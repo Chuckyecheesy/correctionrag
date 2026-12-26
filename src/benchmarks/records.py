@@ -16,7 +16,7 @@ from models import AtomicClaim, StrictModel
 
 T = TypeVar("T", bound=StrictModel)
 
-_SENTENCE_SPLIT = re.compile(r"[.!?](?=\s)")
+_SENTENCE_SPLIT = re.compile(r"[.!?][\"'\u201d\u2019)\]]*(?=\s|$)")
 _WORD = re.compile(r"[a-z0-9%$.,]+")
 _ABBREVIATIONS = frozenset(
     {
@@ -103,8 +103,9 @@ def split_sentences(text: str) -> list[str]:
         prefix = stripped[start:end]
         rest = stripped[end:].lstrip()
         next_word = rest.split(None, 1)[0] if rest else ""
+        punct_end = match.start() + 1
         if stripped[match.start()] == "." and _initial_continuation(
-            prefix, next_word
+            stripped[start:punct_end], next_word
         ):
             continue
         piece = prefix.strip()
