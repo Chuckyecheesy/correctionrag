@@ -42,19 +42,31 @@ INTERPRETATION LAW
 - `interpretation` analyzes how or why the quoted evidence connects to the `point` (the
   "so what"), in at most 320 characters. It explains the link; it does not describe the
   evidence.
-- Do not describe the evidence. Do not write "The report states ...", "The quote says
-  ...", "The evidence shows ...", "According to ...", or copy the quote or the point.
-  Name the link directly: why the fact makes the point hold, or what it means for the
-  answer.
+- Do not describe the evidence anywhere in the sentence. Never open with any phrase that
+  names the source: "The evidence ...", "The report ...", "The quote ...",
+  "The policy ...", "The document ...", "The source ...", "The passage ...",
+  "According to ...", or "It is stated ...". Never append phrases such as
+  "as stated in the evidence", "according to the policy", or "the document shows".
+  Those describe the evidence; never write them. Name the link directly: why the fact
+  makes the point hold, or what it means for the answer.
 - Do not repeat the point. Never copy the point sentence into `interpretation`, not at
   the start and not after a connector such as "because" or "so". "The evidence confirms
   that <point>" is not an interpretation.
-- Wording example (illustration only, not evidence):
+- Wording examples (illustration only, not evidence):
   point: "Revenue grew 12 percent in 2021."
   BAD (describes the evidence): "The report states revenue increased by 12 percent
   across every region in 2021, so the gain was broad."
   GOOD (analyzes the link): "The 2021 gain was broad rather than confined to one market,
   because revenue increased by 12 percent in every region."
+  point: "Customers have 30 days to return unused bicycles."
+  BAD (repeats the point): "The evidence confirms that customers have 30 days to return
+  unused bicycles."
+  GOOD (states the meaning): "The 30 days apply after delivery, so an unused bicycle can
+  be sent back for a full refund."
+  point: "The device includes a 2-year warranty."
+  BAD (describes the evidence at the end): "The device includes a 2-year warranty, as
+  stated in the evidence."
+  GOOD (states the meaning): "The 2-year period sets how long the device stays covered."
 - Gate C rejects a copied point and an interpretation that only describes the evidence.
 - Copy every number, percentage, year, currency amount, count and unit in `interpretation`
   in the same form as the cited parent chunk. If the source writes "21 percent", write

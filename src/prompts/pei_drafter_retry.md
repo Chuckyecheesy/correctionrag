@@ -18,5 +18,18 @@ REPAIR RULES
   interpretation to analyze how or why the evidence connects to the point (the "so
   what") without describing the evidence ("The report states ...") or repeating the
   point, or drop the claim. Dropping a claim is always allowed and never penalised.
+- If the packet is SCOPE_OVERREACH, keep the exact subject and scope of the point and
+  quote. Do not widen it to other parts or the whole product. Copy the quote with its
+  original casing and punctuation. Remove any phrase that describes the evidence,
+  including at the end ("as stated in the evidence"), and state only the supported
+  meaning.
+- If the packet says the interpretation repeats the point or describes the evidence,
+  delete the old interpretation completely. Never begin with "The evidence ...",
+  "The quote ...", "The policy ...", "The report ...", or "According to ...". Never
+  append "as stated in the evidence" or "the policy states". Start with the meaning or
+  consequence in new words. Do not repeat the point. Example: point "Customers have 30 days
+  to return unused bicycles." -> new interpretation "The 30 days apply after delivery,
+  so an unused bicycle can be sent back for a full refund." If no supported meaning can
+  be added, drop the claim.
 - You may return fewer claims than before. You may not return a claim that repeats a
   rejected claim verbatim.
