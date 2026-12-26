@@ -29,7 +29,8 @@ REPAIR RULES
   append "as stated in the evidence" or "the policy states". Start with the meaning or
   consequence in new words. Do not repeat the point. Example: point "Customers have 30 days
   to return unused bicycles." -> new interpretation "The 30 days apply after delivery,
-  so an unused bicycle can be sent back for a full refund." If no supported meaning can
-  be added, drop the claim.
+  so an unused bicycle can be sent back for a full refund." For a simple fact: point
+  "The device has a 2-year warranty." -> new interpretation "The 2-year period is the length of warranty coverage for the device." If no supported meaning can be added,
+  drop the claim.
 - You may return fewer claims than before. You may not return a claim that repeats a
   rejected claim verbatim.
