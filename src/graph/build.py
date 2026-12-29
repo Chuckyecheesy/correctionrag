@@ -18,8 +18,6 @@ the retrieval it triggers needs it again immediately.
 
 from __future__ import annotations
 
-from typing import Any
-
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
@@ -43,11 +41,9 @@ def release_torch_models() -> None:
     release_nli()
 
 
-def build_graph(
-    cfg: AppConfig, retriever: Retriever
-) -> CompiledStateGraph[RAGState, None, Any, Any]:
+def build_graph(cfg: AppConfig, retriever: Retriever) -> CompiledStateGraph:
     """Compile the request graph with ``cfg`` and the retriever bound into the nodes."""
-    graph: StateGraph[RAGState, None, Any, Any] = StateGraph(RAGState)
+    graph: StateGraph = StateGraph(RAGState)
     graph.add_node("retrieve", lambda state: nodes.retrieve(state, cfg, retriever))
     graph.add_node("rewrite_query", lambda state: nodes.rewrite_query(state, cfg))
     graph.add_node("safe_fallback", lambda state: nodes.safe_fallback(state, cfg))
@@ -84,5 +80,4 @@ def build_graph(
     )
     graph.add_edge("safe_fallback", END)
     graph.add_edge("assemble", END)
-    compiled: CompiledStateGraph[RAGState, None, Any, Any] = graph.compile()
-    return compiled
+    return graph.compile()
