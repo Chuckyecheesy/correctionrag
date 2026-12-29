@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Final, Literal, TypeVar, cast, overload
+from typing import Final, Literal, TypeVar, overload
 
 from httpx import HTTPError
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -208,22 +208,19 @@ def structured_call(
     ]
     chat = _build_chat(role_cfg, cfg)
     try:
-        resp = cast(
-            AIMessage,
-            chat.invoke(
-                messages,
-                format=schema.model_json_schema(),
-                think=False,
-                keep_alive=cfg.models.keep_alive,
-                options={
-                    "temperature": 0.0,
-                    "seed": cfg.models.seed,
-                    "num_ctx": role_cfg.num_ctx,
-                    "num_predict": role_cfg.num_predict,
-                    "top_p": 1.0,
-                    "repeat_penalty": 1.0,
-                },
-            ),
+        resp = chat.invoke(
+            messages,
+            format=schema.model_json_schema(),
+            think=False,
+            keep_alive=cfg.models.keep_alive,
+            options={
+                "temperature": 0.0,
+                "seed": cfg.models.seed,
+                "num_ctx": role_cfg.num_ctx,
+                "num_predict": role_cfg.num_predict,
+                "top_p": 1.0,
+                "repeat_penalty": 1.0,
+            },
         )
     except (HTTPError, ResponseError, OSError) as exc:
         raise _ROLE_ERRORS[role](f"{role} call failed: {exc}") from exc
