@@ -129,7 +129,7 @@ def value_mentions(text: str, name: str) -> list[tuple[str, str]]:
 
 def matches(expected: Any, kind: str, raw: str) -> bool:
     if kind == "number":
-        if isinstance(expected, bool) or not isinstance(expected, (int, float)):
+        if isinstance(expected, bool) or not isinstance(expected, int | float):
             return True
         return abs(float(raw) - float(expected)) < 1e-9
     if kind == "text":
@@ -195,7 +195,7 @@ def check_constant_values(doc: str, text: str, constants: dict[str, Any]) -> lis
     """Every ``NAME = value`` mention of a public constant must match the module."""
     problems: list[str] = []
     for name, expected in sorted(constants.items()):
-        if not isinstance(expected, (int, float, str)) or isinstance(expected, bool):
+        if not isinstance(expected, int | float | str) or isinstance(expected, bool):
             continue
         for kind, raw in value_mentions(text, name):
             if not matches(expected, kind, raw):
